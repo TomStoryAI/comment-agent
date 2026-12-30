@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from comment_agent.check import CheckedReply
+from comment_agent.reply_check import CheckedReply
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,8 @@
 import re
 from html import unescape
 
+import pytest
+
 from comment_agent.desk import Desk
 from comment_agent.fake_drafter import FakeDrafter
 from comment_agent.fake_platform import FakePlatform
@@ -90,3 +92,24 @@ def test_a_link_from_the_owner_never_reaches_the_platform_and_can_be_corrected()
     visit.click_send(typed="Plans are coming soon.")
 
     assert visit.platform.received == [("sample-1", "Plans are coming soon.")]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("More on example dot com", "no links"),
+        ("Thanks @someone", "no @names"),
+        ("Call 555-0100-199", "no phone numbers"),
+        ("Thank\N{ZERO WIDTH SPACE} you", "no hidden characters"),
+        ("Thank\r\nyou", "only one line"),
+        ("a" * 201, "at most 200 characters"),
+        ("", "not empty"),
+    ],
+)
+def test_no_broken_rule_reaches_the_platform(text: str, reason: str) -> None:
+    visit = Visit()
+
+    visit.click_send(typed=text)
+
+    assert visit.platform.received == []
+    assert f"Not sent: {reason}." in visit.page

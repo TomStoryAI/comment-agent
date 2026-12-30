@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 
-from comment_agent.check import CheckedReply, Refused
 from comment_agent.drafter import Drafter
-from comment_agent.platform import Comment, Platform
+from comment_agent.reply_check import CheckedReply, Refused
+from comment_agent.video_platform import Comment, Platform
 
 
 @dataclass(frozen=True)
