@@ -33,6 +33,7 @@ class Desk:
         except Refused as problem:
             return str(problem)
         # Taken off the list before it is sent, so a second click finds nothing to answer.
+        # If sending fails, the comment stays off the list until the next start.
         if self._waiting.pop(comment_id, None) is None:
             return "this comment is no longer open"
         self._platform.reply(comment_id, reply)

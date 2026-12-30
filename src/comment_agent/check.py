@@ -1,9 +1,11 @@
-"""The rules every reply must pass, whoever wrote it."""
+"""The rules every reply must pass, whoever wrote it. So far there is one: no links."""
 
 import re
 from dataclasses import dataclass
 
-LINK = re.compile(r"https?://|www\.|\w\.(com|net|org)\b", re.IGNORECASE)
+# A dot directly before two letters looks like a web address. This also refuses "README.md":
+# refusing too much is annoying, letting a link through is worse.
+LINK = re.compile(r"://|\w\.[^\W\d_]{2}")
 
 
 class Refused(Exception):

@@ -17,7 +17,7 @@ def create_app(desk: Desk) -> Flask:
     def send(comment_id: str) -> str | Response:
         text = request.form["text"]
         problem = desk.send(comment_id, text)
-        if problem:
+        if problem is not None:
             return render_template(
                 "page.html", waiting=desk.waiting(), problem=problem, refused_id=comment_id, typed=text
             )
