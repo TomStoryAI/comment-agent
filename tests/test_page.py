@@ -27,7 +27,9 @@ class Visit:
         """Sends the form on the page as it is, or with the text the owner typed instead."""
         [address] = re.findall(r'<form method="post" action="([^"]+)"', self.page)
         text = self.reply_box() if typed is None else typed
-        self.page = self._browser.post(address, data={"text": text}, follow_redirects=True).text
+        self.page = self._browser.post(
+            address, data={"text": text}, headers={"Origin": "http://localhost"}, follow_redirects=True
+        ).text
 
     def reply_box(self) -> str:
         [text] = re.findall(r"<textarea[^>]*>(.*?)</textarea>", self.page, re.DOTALL)
