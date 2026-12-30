@@ -1,0 +1,26 @@
+# Private: logins, my own persona and everything the program stores.
+# New private files belong in one of these places, never next to the code.
+/private/
+/data/
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.sqlite3-*
+*.db
+*token*.json
+*credentials*.json
+client_secret*.json
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+/build/
+/dist/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
