@@ -33,7 +33,8 @@ ordinary code.
 7. As the owner, I want one click to send one reply, so that nothing goes out by accident.
 8. As the owner, I want a refused reply to stay on the page with the reason, so that I can correct it.
 9. As the owner, I want to dismiss a comment, so that it does not come back.
-10. As the owner, I want an unclear reply to stay locked until I have looked on the platform, so that nobody is answered twice.
+10. As the owner, I want the program to find out by itself whether an unclear reply arrived, and to ask me only if it cannot tell, so that
+    nobody is answered twice and I rarely have to look.
 11. As the owner, I want to see what the drafts cost, so that there are no surprises.
 12. As a commenter, I want my name and my words not to end up in a public repository, a log file or a trace.
 
@@ -42,7 +43,7 @@ ordinary code.
 ### Collecting and drafting
 
 - One running copy serves one channel and one persona.
-- The program collects comments when it starts and when I press "Refresh". There is no timer.
+- The program collects comments when it starts and when I press "Refresh". There is no timer for new comments.
 - Each open comment without a draft then gets one, at most 20 per round. The page says how many are left.
 - One model call per comment. The model gets the persona, the video title and the comment, but not the commenter's name. It has no tools,
   files or logins.
@@ -61,8 +62,13 @@ ordinary code.
 - There is exactly one way to send, and the check sits inside it. The platform accepts only a checked reply, not plain text.
 - Order of a send: check the text, look on the platform whether the channel has already answered, record "sending", post, record "sent".
 - If the platform clearly says no, the comment is open again and shows the reason.
-- After a timeout, a lost connection or a crash, the reply is unclear. The program never tries again by itself. I look on the platform and
-  choose "It is there" or "It is not there". Only the second opens the comment again.
+- After a timeout, a lost connection or a crash, the reply is unclear and its comment is locked. The program never sends it again by itself.
+- 20 minutes later the program asks the platform's API whether the channel has answered the comment. The wait gives a new reply time to show
+  up. This runs in the background while the program runs. After a restart, a look that is overdue happens at once.
+  - A reply is there: the comment counts as sent.
+  - No reply is there: the comment stays locked and the page asks me, because the platform may be holding the reply back.
+  - The look itself fails: the program looks again 20 minutes later. Looking twice does no harm, sending twice does.
+- I can look myself at any time and choose "It is there" or "It is not there". Only "It is not there" opens the comment again.
 - The database holds at most one entry per comment. Two clicks at the same moment cannot both start a send.
 
 ### Data
@@ -102,7 +108,10 @@ A good test uses the program from outside and does not know how it is built. Exp
    - no hostile text reaches the platform, whoever wrote it
    - one click sends exactly one reply, and a second click sends nothing
    - an unclear reply stays locked, also after a restart
+   - the look after 20 minutes marks a reply as sent only if it is there, and never sends anything
    - nothing is sent by starting, refreshing or drafting
+
+   The tests set the clock themselves, so no test waits 20 minutes.
 2. **The check**, with a list of invented hostile and harmless texts, because there are too many cases to run through the page.
 3. **The real YouTube and Anthropic versions**, against recorded shapes of their answers with invented content. This catches wrong requests. It
    does not prove that the real services behave that way, so I also try each one once by hand.
