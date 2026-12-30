@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>comment-agent</title>
+    <style>
+      body { font: 1rem/1.5 system-ui; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+      textarea { box-sizing: border-box; width: 100%; font: inherit; }
+    </style>
+  </head>
+  <body>
+    <h1>Open comments</h1>
+    {% if sent %}<p role="status">Reply sent.</p>{% endif %}
+    {% if problem %}<p role="alert">Not sent: {{ problem }}.</p>{% endif %}
+    {% for item in waiting %}
+      <article>
+        <h2>{{ item.comment.video_title }}</h2>
+        <p><b>{{ item.comment.author }}</b>: {{ item.comment.text }}</p>
+        <form method="post" action="{{ url_for('send', comment_id=item.comment.id) }}">
+          <textarea name="text" rows="3" aria-label="Your reply">{{ typed if item.comment.id == refused_id else item.draft }}</textarea>
+          <button>Send this reply</button>
+        </form>
+      </article>
+    {% else %}
+      <p>Nothing is waiting for you.</p>
+    {% endfor %}
+  </body>
+</html>

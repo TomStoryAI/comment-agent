@@ -1,0 +1,61 @@
+[project]
+name = "comment-agent"
+version = "0.1.0"
+description = "Drafts replies to the comments under your videos. You send each one yourself."
+license = "MIT"
+requires-python = ">=3.14"
+dependencies = [
+    "flask>=3.1.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.ruff.lint]
+# E, F: plain mistakes. B: common Python traps. I: sorted imports. UP: current Python instead of old habits.
+select = ["E", "F", "B", "I", "UP"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+
+[tool.pytest]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.18",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+# The architecture rules from docs/spec.md. Run them with: uv run lint-imports
+[tool.importlinter]
+root_package = "comment_agent"
+
+[[tool.importlinter.contracts]]
+name = "Dependencies point inwards, and every part has its place"
+type = "layers"
+containers = ["comment_agent"]
+exhaustive = true
+# A part may use the parts below it, never the ones above or beside it.
+layers = [
+    "__main__",
+    "web | fake_platform | fake_drafter",
+    "desk",
+    "platform | drafter",
+    "check",
+]
+
+[[tool.importlinter.contracts]]
+name = "The page talks only to the desk"
+type = "forbidden"
+source_modules = ["comment_agent.web"]
+forbidden_modules = ["comment_agent.platform", "comment_agent.drafter", "comment_agent.check"]
+# The desk uses these parts, so the page reaches them indirectly. That is fine.
+allow_indirect_imports = true
