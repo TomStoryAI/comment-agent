@@ -72,7 +72,14 @@ def test_our_own_page_can_send_under_both_of_its_addresses(
 
 def test_another_website_cannot_show_our_page_inside_its_own(browser: FlaskClient) -> None:
     # Otherwise it could lay our button invisibly under one of its own, and the owner would click it.
-    assert browser.get("/").headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+    page = browser.get("/")
+    page_after_refusal = browser.post(
+        SEND, data={"text": "example.com"}, headers={"Origin": "http://localhost"}
+    )
+
+    for answer in (page, page_after_refusal):
+        assert "Send this reply" in answer.text
+        assert "frame-ancestors 'none'" in answer.headers["Content-Security-Policy"]
 
 
 def test_html_in_a_comment_or_a_draft_is_shown_as_plain_text() -> None:
@@ -85,3 +92,13 @@ def test_html_in_a_comment_or_a_draft_is_shown_as_plain_text() -> None:
     assert "<script" not in page
     for part in ("author", "text", "title", "draft"):
         assert f"{part} &lt;/textarea&gt;&lt;script&gt;" in page
+
+
+def test_html_in_a_refused_text_is_shown_as_plain_text(browser: FlaskClient) -> None:
+    typed = "</textarea><script src=//example.com></script>"
+
+    page = browser.post(SEND, data={"text": typed}, headers={"Origin": "http://localhost"}).text
+
+    assert "Not sent: no links." in page
+    assert "<script" not in page
+    assert "&lt;/textarea&gt;&lt;script" in page

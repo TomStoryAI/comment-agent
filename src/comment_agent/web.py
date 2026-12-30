@@ -1,4 +1,4 @@
-"""The local page. It shows what the desk says and decides nothing itself."""
+"""The local page. It shows what the desk says and refuses requests from other websites."""
 
 from flask import Flask, abort, redirect, render_template, request, url_for
 from werkzeug.wrappers import Response
@@ -8,8 +8,8 @@ from comment_agent.desk import Desk
 
 def create_app(desk: Desk) -> Flask:
     app = Flask(__name__)
-    # Flask refuses every other host name. Without this, the owner of a website could point its name
-    # at this computer, and the browser would treat our page as part of that website.
+    # Flask refuses every host name that is not in this list. Without it, the owner of a website could
+    # point its name at this computer, and the browser would treat our page as part of that website.
     app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost"]
 
     @app.before_request
