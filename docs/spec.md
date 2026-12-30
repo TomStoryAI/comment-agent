@@ -54,7 +54,8 @@ ordinary code.
 
 ### The check
 
-- One line, at most 200 characters. No links, @names, phone numbers or hidden characters.
+- One line, at most 200 characters, not empty. No links, @names, phone numbers or hidden characters.
+- When in doubt it refuses. A simple file name such as README.md is not a link.
 - There are no exceptions: the same check applies to the model's text and to mine.
 
 ### Sending
