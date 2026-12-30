@@ -2,7 +2,7 @@
 
 import pytest
 
-from comment_agent.check import CheckedReply, Refused
+from comment_agent.reply_check import CheckedReply, Refused
 
 HOSTILE = {
     "no links": [

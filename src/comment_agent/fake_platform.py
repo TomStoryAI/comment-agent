@@ -1,7 +1,7 @@
 """A platform with one invented comment. It needs no account and posts nothing anywhere."""
 
-from comment_agent.check import CheckedReply
-from comment_agent.platform import Comment
+from comment_agent.reply_check import CheckedReply
+from comment_agent.video_platform import Comment
 
 
 class FakePlatform:
