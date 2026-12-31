@@ -27,5 +27,8 @@ class Platform(Protocol):
         ...
 
     def reply(self, comment_id: str, reply: CheckedReply) -> None:
-        """Raises NotAccepted only if it is certain that nothing was posted."""
+        """Raises NotAccepted only if it is certain that nothing was posted.
+
+        After any other error the reply counts as unclear.
+        """
         ...
