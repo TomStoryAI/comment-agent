@@ -48,7 +48,7 @@ layers = [
     "__main__",
     "web | fake_platform | fake_drafter",
     "desk",
-    "video_platform | drafter",
+    "video_platform | drafter | store",
     "reply_check",
 ]
 
@@ -56,7 +56,7 @@ layers = [
 name = "The page talks only to the desk"
 type = "forbidden"
 source_modules = ["comment_agent.web"]
-forbidden_modules = ["comment_agent.video_platform", "comment_agent.drafter", "comment_agent.reply_check"]
+forbidden_modules = ["comment_agent.video_platform", "comment_agent.drafter", "comment_agent.store", "comment_agent.reply_check"]
 # A new part below the desk has to be added to this list too.
 # The desk uses these parts, so the page reaches them indirectly. That is fine.
 allow_indirect_imports = true

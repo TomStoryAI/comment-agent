@@ -6,6 +6,7 @@ from flask.testing import FlaskClient
 from comment_agent.desk import Desk
 from comment_agent.fake_drafter import FakeDrafter
 from comment_agent.fake_platform import FakePlatform
+from comment_agent.store import Store
 from comment_agent.video_platform import Comment
 from comment_agent.web import create_app
 
@@ -19,8 +20,8 @@ def platform() -> FakePlatform:
 
 
 @pytest.fixture
-def browser(platform: FakePlatform) -> FlaskClient:
-    return create_app(Desk(platform, FakeDrafter("Thank you!"))).test_client()
+def browser(platform: FakePlatform, store: Store) -> FlaskClient:
+    return create_app(Desk(platform, FakeDrafter("Thank you!"), store)).test_client()
 
 
 # A browser says in the "Origin" header which website a form was sent from. A website cannot change that.
@@ -35,6 +36,13 @@ def test_a_form_on_another_website_cannot_send(
 
     assert answer.status_code == 403
     assert platform.received == []
+
+
+def test_a_form_on_another_website_cannot_dismiss(browser: FlaskClient) -> None:
+    answer = browser.post("/comments/sample-1/dismiss", headers={"Origin": "https://other.example"})
+
+    assert answer.status_code == 403
+    assert "How long did this take you?" in browser.get("/").text
 
 
 def test_a_request_that_does_not_say_where_it_comes_from_cannot_send(
@@ -82,10 +90,10 @@ def test_another_website_cannot_show_our_page_inside_its_own(browser: FlaskClien
         assert "frame-ancestors 'none'" in answer.headers["Content-Security-Policy"]
 
 
-def test_html_in_a_comment_or_a_draft_is_shown_as_plain_text() -> None:
+def test_html_in_a_comment_or_a_draft_is_shown_as_plain_text(store: Store) -> None:
     html = "</textarea><script>alert(1)</script>"
     comment = Comment(id="1", author=f"author {html}", text=f"text {html}", video_title=f"title {html}")
-    desk = Desk(FakePlatform([comment]), FakeDrafter(f"draft {html}"))
+    desk = Desk(FakePlatform([comment]), FakeDrafter(f"draft {html}"), store)
 
     page = create_app(desk).test_client().get("/").text
 

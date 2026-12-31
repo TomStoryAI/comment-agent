@@ -15,7 +15,17 @@ class Comment:
     video_title: str
 
 
+class NotAccepted(Exception):
+    """The platform clearly said no, so nothing was posted. The message says why."""
+
+
 class Platform(Protocol):
     def open_comments(self) -> Sequence[Comment]: ...
 
-    def reply(self, comment_id: str, reply: CheckedReply) -> None: ...
+    def has_answered(self, comment_id: str) -> bool:
+        """Whether the channel has a reply under this comment, whoever or whatever wrote it."""
+        ...
+
+    def reply(self, comment_id: str, reply: CheckedReply) -> None:
+        """Raises NotAccepted only if it is certain that nothing was posted."""
+        ...
