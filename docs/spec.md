@@ -53,6 +53,8 @@ ordinary code.
 - If a model call fails, that comment says so. The other comments are not affected, and the next "Refresh" tries again.
   Comments that failed before wait behind the others.
 - The model is Claude Haiku 5.5, called through Anthropic's Python package.
+- The page shows what each comment has cost and the total. An answer that is not usable counts too, because it is usually
+  billed. A call without any answer, for example after a timeout, has no known cost and is missing from the total.
 
 ### The check
 

@@ -1,5 +1,6 @@
 """Uses the program the way the owner does: open the page, click, see what reached the platform."""
 
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -12,12 +13,12 @@ import pytest
 
 from comment_agent.__main__ import read_persona, start_background_work
 from comment_agent.desk import Desk
-from comment_agent.drafter import Draft, Kind
+from comment_agent.drafter import Draft, Kind, Result
 from comment_agent.fake_drafter import FakeDrafter
 from comment_agent.fake_platform import FakePlatform
 from comment_agent.reply_check import CheckedReply
 from comment_agent.sample import SAMPLE_COMMENTS, SAMPLE_DRAFTS
-from comment_agent.store import Store
+from comment_agent.store import Entry, State, Store
 from comment_agent.video_platform import Comment
 from comment_agent.web import create_app
 
@@ -571,7 +572,7 @@ def test_the_page_is_there_while_the_first_drafts_are_being_written(store: Store
     page_was_opened = Event()
 
     class SlowDrafter(FakeDrafter):
-        def draft(self, persona: str, video_title: str, comment: str) -> Draft:
+        def draft(self, persona: str, video_title: str, comment: str) -> Result:
             assert page_was_opened.wait(timeout=5)
             return super().draft(persona, video_title, comment)
 
@@ -605,7 +606,7 @@ def test_two_clicks_on_refresh_at_the_same_moment_are_one_round(store: Store) ->
     both_have_clicked = Barrier(2, timeout=5)
 
     class SlowDrafter(FakeDrafter):
-        def draft(self, persona: str, video_title: str, comment: str) -> Draft:
+        def draft(self, persona: str, video_title: str, comment: str) -> Result:
             if len(self.asked) == 20:
                 both_have_clicked.wait()
                 sleep(0.2)  # The second click arrives while this round is running.
@@ -701,7 +702,7 @@ def test_a_draft_that_is_ready_after_the_comment_was_dismissed_is_not_kept(
     store: Store, tmp_path: Path
 ) -> None:
     class DismissedMeanwhile(FakeDrafter):
-        def draft(self, persona: str, video_title: str, comment: str) -> Draft:
+        def draft(self, persona: str, video_title: str, comment: str) -> Result:
             if visits:
                 visits[0].click_dismiss()
             return super().draft(persona, video_title, comment)
@@ -735,6 +736,53 @@ def test_the_sample_shows_every_kind_of_draft(store: Store) -> None:
     for note in ("suggests to skip", "this one is for you", "The draft broke a rule"):
         assert note in visit.page
     assert any(visit.reply_boxes())
+
+
+def test_a_comment_dismissed_while_the_round_runs_costs_nothing(store: Store) -> None:
+    class Dismissing(FakeDrafter):
+        def draft(self, persona: str, video_title: str, comment: str) -> Result:
+            store.add("id-1", Entry(State.DISMISSED))
+            return super().draft(persona, video_title, comment)
+
+    visit = Visit(store, platform=FakePlatform(comments(2)), drafter=Dismissing(Draft(Kind.SKIP)))
+
+    assert len(visit.drafter.asked) == 1
+
+
+def test_the_page_shows_the_cost_of_each_draft_and_the_total(store: Store) -> None:
+    drafter = FakeDrafter(Draft(Kind.REPLY, "Thank you!"), cost=90_000)
+    visit = Visit(store, platform=FakePlatform(comments(2)), drafter=drafter)
+
+    assert visit.page.count("Cost so far: $0.00009.") == 2
+    assert "All drafts so far cost $0.00018." in visit.page
+
+
+def test_the_total_still_counts_a_sent_comment_after_a_restart(store: Store) -> None:
+    drafter = FakeDrafter(Draft(Kind.REPLY, "Thank you!"), cost=90_000)
+    Visit(store, drafter=drafter).click_send()
+
+    assert "All drafts so far cost $0.00009." in Visit(store, drafter=drafter).page
+
+
+def test_an_unusable_answer_counts_too_and_the_next_try_is_added(store: Store) -> None:
+    visit = Visit(store, drafter=FakeDrafter(None, cost=90_000))
+
+    assert "The draft failed." in visit.page
+    assert "Cost so far: $0.00009." in visit.page
+
+    visit.click_refresh()
+
+    assert "Cost so far: $0.00018." in visit.page
+    assert "All drafts so far cost $0.00018." in visit.page
+
+
+def test_the_log_names_the_cost_but_no_text(store: Store, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="comment_agent"):
+        Visit(store, drafter=FakeDrafter(Draft(Kind.REPLY, "Glad it helped!"), cost=90_000))
+
+    assert "$0.00009" in caplog.text
+    for private in ("Sample Viewer", "How long", "bookshelf", "Glad it helped"):
+        assert private not in caplog.text
 
 
 def test_the_database_contains_no_names_no_comments_and_no_sent_texts(store: Store, tmp_path: Path) -> None:

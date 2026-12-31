@@ -17,5 +17,13 @@ class Draft:
     text: str = ""
 
 
+@dataclass(frozen=True)
+class Result:
+    # None if the model's answer was not usable. It has a cost all the same.
+    draft: Draft | None
+    # In billionths of a dollar. Whole numbers, so that adding them up is exact.
+    cost: int
+
+
 class Drafter(Protocol):
-    def draft(self, persona: str, video_title: str, comment: str) -> Draft: ...
+    def draft(self, persona: str, video_title: str, comment: str) -> Result: ...

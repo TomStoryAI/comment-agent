@@ -44,6 +44,7 @@
     {% endfor %}
     <h1>Open comments</h1>
     <form method="post" action="{{ url_for('refresh') }}"><button>Refresh</button></form>
+    <p>All drafts so far cost {{ total_cost }}.</p>
     {% set left = waiting | selectattr("is_left_for_the_next_round") | list | length %}
     {% if is_refreshing %}
       <p>Drafts are being written right now. Reload this page to see them.</p>
@@ -55,6 +56,7 @@
         <h2>{{ item.comment.video_title }}</h2>
         <p><b>{{ item.comment.author }}</b>: {{ item.comment.text }}</p>
         {% if item.note %}<p><i>{{ item.note }}</i></p>{% endif %}
+        {% if item.cost %}<p><small>Cost so far: {{ item.cost }}.</small></p>{% endif %}
         <form method="post" action="{{ url_for('send', comment_id=item.comment.id) }}">
           <textarea name="text" rows="3" aria-label="Your reply">{{ typed if item.comment.id == refused_id else item.suggestion }}</textarea>
           <button>Send this reply</button>
