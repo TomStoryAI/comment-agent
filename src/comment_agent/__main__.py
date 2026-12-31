@@ -1,6 +1,8 @@
 """Starts the program. The only place that knows which platform and which model are used."""
 
 import logging
+import socket
+import sys
 import time
 from pathlib import Path
 from threading import Thread
@@ -11,9 +13,14 @@ from comment_agent.fake_platform import FakePlatform
 from comment_agent.store import Store
 from comment_agent.web import create_app
 
+log = logging.getLogger(__name__)
+
 # In the project folder, wherever the program is started from. Git ignores everything in "data".
 # Delete the file to get the sample comment back.
 DATABASE = Path(__file__).parents[2] / "data" / "sample.sqlite3"
+# 127.0.0.1 means: reachable from this computer only.
+HOST = "127.0.0.1"
+PORT = 5000
 
 
 def keep_looking(desk: Desk) -> None:
@@ -23,16 +30,29 @@ def keep_looking(desk: Desk) -> None:
             desk.look_where_due()
         except Exception as problem:
             # Without this, one locked database would end all looks until the next start.
-            logging.warning("Looking for unclear replies failed: %s", type(problem).__name__)
+            log.warning("Looking for unclear replies failed: %s", type(problem).__name__)
         time.sleep(30)
 
 
-def main() -> None:
-    desk = Desk(FakePlatform(), FakeDrafter("Thank you! It took me about nine hours."), Store(DATABASE))
+def start_looking(desk: Desk) -> None:
     # A daemon thread ends together with the program.
     Thread(target=keep_looking, args=(desk,), daemon=True).start()
-    # 127.0.0.1 means: reachable from this computer only.
-    create_app(desk).run(host="127.0.0.1", port=5000)
+
+
+def something_uses_our_port() -> bool:
+    with socket.socket() as connection:
+        connection.settimeout(1)
+        return connection.connect_ex((HOST, PORT)) == 0
+
+
+def main() -> None:
+    logging.basicConfig(format="%(asctime)s %(message)s")
+    # A second copy would take a reply that the first one is sending for the leftover of a crash.
+    if something_uses_our_port():
+        sys.exit(f"Port {PORT} is in use. Is comment-agent already running?")
+    desk = Desk(FakePlatform(), FakeDrafter("Thank you! It took me about nine hours."), Store(DATABASE))
+    start_looking(desk)
+    create_app(desk).run(host=HOST, port=PORT)
 
 
 if __name__ == "__main__":

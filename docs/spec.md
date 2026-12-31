@@ -42,7 +42,7 @@ ordinary code.
 
 ### Collecting and drafting
 
-- One running copy serves one channel and one persona.
+- One running copy serves one channel and one persona. A second copy refuses to start.
 - The program collects comments when it starts and when I press "Refresh". There is no timer for new comments.
 - Each open comment without a draft then gets one, at most 20 per round. The page says how many are left.
 - One model call per comment. The model gets the persona, the video title and the comment, but not the commenter's name. It has no tools,
@@ -70,11 +70,12 @@ ordinary code.
   - No reply is there: the comment stays locked and the page asks me, because the platform may be holding the reply back.
   - The look itself fails: the program looks again 20 minutes later. Looking twice does no harm, sending twice does.
 - I can look myself at any time and choose "It is there" or "It is not there". Only "It is not there" opens the comment again.
+- A reply that is still being sent is not unclear yet, however long it takes. The page says so, and nobody can open its comment.
 - The database holds at most one entry per comment. Two clicks at the same moment cannot both start a send.
 
 ### Data
 
-- One SQLite file on this computer: comment IDs, states, costs and unsent drafts.
+- One SQLite file on this computer: comment IDs, states, times, costs and unsent drafts.
 - No names and no comment texts are stored. They live in memory while the program runs.
 - A draft is deleted when its comment is sent or dismissed, or when it is 30 days old.
 - The database, my persona and all logins are ignored by git from the first commit. The repository contains an example persona.

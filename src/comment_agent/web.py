@@ -25,7 +25,7 @@ def create_app(desk: Desk) -> Flask:
         return response
 
     def page(**details: str | None) -> str:
-        return render_template("page.html", waiting=desk.waiting(), unclear=desk.unclear(), **details)
+        return render_template("page.html", waiting=desk.waiting(), locked=desk.locked(), **details)
 
     @app.get("/")
     def show() -> str:
@@ -52,14 +52,14 @@ def create_app(desk: Desk) -> Flask:
 
     @app.post("/comments/<comment_id>/there")
     def there(comment_id: str) -> str | Response:
-        problem = desk.say_it_is_there(comment_id)
+        problem = desk.settle(comment_id, arrived=True)
         if problem is not None:
             return page(problem=f"Nothing changed: {problem}.")
         return redirect(url_for("show", done="there"))
 
     @app.post("/comments/<comment_id>/not-there")
     def not_there(comment_id: str) -> str | Response:
-        problem = desk.say_it_is_not_there(comment_id)
+        problem = desk.settle(comment_id, arrived=False)
         if problem is not None:
             return page(problem=f"Nothing changed: {problem}.")
         return redirect(url_for("show", done="not-there"))

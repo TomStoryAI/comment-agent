@@ -6,9 +6,11 @@ from datetime import UTC, datetime, timedelta
 from html import unescape
 from pathlib import Path
 from threading import Barrier
+from time import monotonic
 
 import pytest
 
+from comment_agent.__main__ import start_looking
 from comment_agent.desk import Desk
 from comment_agent.fake_drafter import FakeDrafter
 from comment_agent.fake_platform import FakePlatform
@@ -39,8 +41,8 @@ class Visit:
     ) -> None:
         self.platform = platform or FakePlatform()
         self.clock = clock or Clock()
-        self._desk = Desk(self.platform, FakeDrafter(draft), store, self.clock)
-        self._browser = create_app(self._desk).test_client()
+        self.desk = Desk(self.platform, FakeDrafter(draft), store, self.clock)
+        self._browser = create_app(self.desk).test_client()
         self.page = ""
         self.open()
 
@@ -68,7 +70,7 @@ class Visit:
     def after(self, minutes: int) -> None:
         """Lets time pass, gives the program its regular chance to look, and opens the page again."""
         self.clock.now += timedelta(minutes=minutes)
-        self._desk.look_where_due()
+        self.desk.look_where_due()
         self.open()
 
     def post(self, address: str, form: dict[str, str]) -> None:
@@ -386,26 +388,52 @@ def test_an_old_page_cannot_open_a_comment_that_is_already_settled(unclear: Visi
     unclear.page = old_page
     unclear.click_it_is_not_there()
 
-    assert "Nothing changed: this reply is not unclear." in unclear.page
+    assert "Nothing changed: this reply is not waiting for your answer." in unclear.page
     assert "Send this reply" not in unclear.page
 
 
-def test_it_is_not_there_does_nothing_while_the_reply_is_still_on_its_way(store: Store) -> None:
-    class OwnerClicksMeanwhile(FakePlatform):
+def test_a_send_that_hangs_for_longer_than_20_minutes_cannot_lead_to_a_second_reply(store: Store) -> None:
+    class HangingPlatform(FakePlatform):
         def reply(self, comment_id: str, reply: CheckedReply) -> None:
+            visit.after(minutes=21)
+            assert "being sent right now" in visit.page
+            assert "Nothing is waiting for you" not in visit.page
             visit.post(f"/comments/{comment_id}/not-there", {})
+            assert "Nothing changed" in visit.page
+            visit.page = old_page
+            visit.click_send()
             super().reply(comment_id, reply)
 
-    visit = Visit(store, platform=OwnerClicksMeanwhile())
+    visit = Visit(store, platform=HangingPlatform())
     old_page = visit.page
+
     visit.click_send()
+
     assert "Reply sent." in visit.page
-
-    visit.page = old_page
-    visit.click_send()
-
-    assert "Not sent: this comment already has your reply." in visit.page
+    assert "Nothing is waiting for you" in visit.page
     assert len(visit.platform.received) == 1
+
+
+def test_an_unclear_reply_is_shown_even_if_the_platform_does_not_list_its_comment(
+    unclear: Visit, store: Store
+) -> None:
+    visit = Visit(store, platform=FakePlatform([]), clock=unclear.clock)
+    assert "Comment sample-1" in visit.page
+
+    visit.click_it_is_not_there()
+
+    assert "The comment is no longer locked." in visit.page
+
+
+def test_the_program_looks_by_itself_in_the_background(unclear: Visit) -> None:
+    unclear.clock.now += timedelta(hours=8)
+
+    start_looking(unclear.desk)
+
+    end = monotonic() + 5
+    while UNCLEAR in unclear.page and monotonic() < end:
+        unclear.open()
+    assert "Nothing is waiting for you" in unclear.page
 
 
 def test_the_owner_has_the_last_word_when_the_program_looks_at_the_same_moment(store: Store) -> None:

@@ -23,7 +23,7 @@ WHY_CLOSED = {
     State.DISMISSED: "you have dismissed this comment",
 }
 OTHER_CLICK_WAS_FASTER = "another click was faster, please look again"
-NOT_UNCLEAR = "this reply is not unclear"
+NOT_WAITING = "this reply is not waiting for your answer"
 
 
 @dataclass(frozen=True)
@@ -35,12 +35,13 @@ class Waiting:
 
 
 @dataclass(frozen=True)
-class Unclear:
-    """A reply that was started, but nobody knows whether it arrived. Its comment is locked."""
+class Locked:
+    """A comment with a reply that was started, but is not known to have arrived."""
 
     comment_id: str
     # None if the platform did not list the comment at the start. Its text is not stored.
     comment: Comment | None
+    is_being_sent: bool
     # None if the program has looked and did not find the reply. Then the owner has to say.
     look_at: datetime | None
 
@@ -60,12 +61,12 @@ class Desk:
         self._platform = platform
         self._store = store
         self._clock = clock
-        entries = store.entries()
-        for comment_id, entry in entries.items():
+        for comment_id, entry in store.entries().items():
             if entry.state == State.SENDING:
                 # The program ended in the middle of this send.
                 store.change(comment_id, entry, Entry(State.UNCLEAR, entry.look_at))
-        settled = {comment_id for comment_id, entry in entries.items() if not _may_have_arrived(entry)}
+        # An unclear one is collected too, because the owner may open it again.
+        settled = {key for key, entry in store.entries().items() if entry.state != State.UNCLEAR}
         self._collected = [
             Waiting(comment, drafter.draft(comment.video_title, comment.text))
             for comment in platform.open_comments()
@@ -76,12 +77,12 @@ class Desk:
         entries = self._store.entries()
         return [item for item in self._collected if item.comment.id not in entries]
 
-    def unclear(self) -> list[Unclear]:
+    def locked(self) -> list[Locked]:
         comments = {item.comment.id: item.comment for item in self._collected}
         return [
-            Unclear(comment_id, comments.get(comment_id), entry.look_at)
+            Locked(comment_id, comments.get(comment_id), entry.state == State.SENDING, entry.look_at)
             for comment_id, entry in self._store.entries().items()
-            if entry.state == State.UNCLEAR
+            if entry.state in (State.SENDING, State.UNCLEAR)
         ]
 
     def send(self, comment_id: str, text: str) -> str | None:
@@ -114,7 +115,7 @@ class Desk:
             return str(problem)
         except Exception as problem:
             log.warning("A reply is unclear: %s", type(problem).__name__)
-            self._store.change(comment_id, sending, Entry(State.UNCLEAR, sending.look_at))
+            self._store.change(comment_id, sending, Entry(State.UNCLEAR, self._clock() + WAIT_BEFORE_LOOKING))
             raise MayHaveArrived from problem
         self._store.mark_sent(comment_id)
         return None
@@ -122,7 +123,8 @@ class Desk:
     def look_where_due(self) -> None:
         """Looks on the platform whether unclear replies have arrived. Never sends anything."""
         for comment_id, entry in self._store.entries().items():
-            if entry.look_at is None or entry.look_at > self._clock():
+            # A send that is still running is left alone, however long it takes.
+            if entry.state != State.UNCLEAR or entry.look_at is None or entry.look_at > self._clock():
                 continue
             answered = self._has_answered(comment_id)
             if answered is None:
@@ -135,20 +137,17 @@ class Desk:
             # Does nothing if the owner has settled it in the meantime.
             self._store.change(comment_id, entry, result)
 
-    def say_it_is_there(self, comment_id: str) -> str | None:
-        """The owner has seen the reply. Returns why nothing changed, or None if it did."""
+    def settle(self, comment_id: str, *, arrived: bool) -> str | None:
+        """The owner has looked. Returns why nothing changed, or None if it did."""
         entry = self._store.entries().get(comment_id)
-        # A reply that is still on its way is not unclear yet, so the owner cannot settle it.
+        # A reply that is still on its way can arrive any moment, so the owner cannot settle it yet.
         if entry is None or entry.state != State.UNCLEAR:
-            return NOT_UNCLEAR
-        return None if self._store.change(comment_id, entry, Entry(State.SENT)) else OTHER_CLICK_WAS_FASTER
-
-    def say_it_is_not_there(self, comment_id: str) -> str | None:
-        """Opens the comment again. Returns why nothing changed, or None if it did."""
-        entry = self._store.entries().get(comment_id)
-        if entry is None or entry.state != State.UNCLEAR:
-            return NOT_UNCLEAR
-        return None if self._store.remove(comment_id, entry) else OTHER_CLICK_WAS_FASTER
+            return NOT_WAITING
+        if arrived:
+            changed = self._store.change(comment_id, entry, Entry(State.SENT))
+        else:
+            changed = self._store.remove(comment_id, entry)
+        return None if changed else OTHER_CLICK_WAS_FASTER
 
     def dismiss(self, comment_id: str) -> str | None:
         """Puts a comment away without a reply. Returns why that failed, or None if it worked."""
@@ -172,7 +171,3 @@ class Desk:
         except Exception as problem:
             log.warning("A look on the platform failed: %s", type(problem).__name__)
             return None
-
-
-def _may_have_arrived(entry: Entry) -> bool:
-    return entry.state in (State.SENDING, State.UNCLEAR)

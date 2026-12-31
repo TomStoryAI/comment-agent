@@ -63,7 +63,7 @@ class Store:
 
     def mark_sent(self, comment_id: str) -> None:
         """For a reply that has certainly arrived, whatever the entry says."""
-        self._write("UPDATE comments SET state = ?, look_at = NULL WHERE id = ?", State.SENT, comment_id)
+        self._write("INSERT OR REPLACE INTO comments VALUES (?, ?, NULL)", comment_id, State.SENT)
 
     def _write(self, sql: str, *values: str | None) -> bool:
         """Returns whether an entry was added, changed or removed."""
