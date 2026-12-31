@@ -82,7 +82,7 @@ def test_a_second_click_sends_nothing_more(store: Store) -> None:
     visit.click_send()
 
     assert len(visit.platform.received) == 1
-    assert "no longer open" in visit.page
+    assert "Not sent: this comment already has your reply." in visit.page
 
 
 def test_a_link_from_the_model_never_reaches_the_platform(store: Store) -> None:
@@ -155,11 +155,11 @@ def test_an_old_page_cannot_send_to_a_dismissed_comment_or_dismiss_a_sent_one(st
 
     visit.page = old_page
     visit.click_send()
-    assert "Not sent: this comment is no longer open." in visit.page
+    assert "Not sent: you have dismissed this comment." in visit.page
 
     visit.page = old_page
     visit.click_dismiss()
-    assert "Not dismissed: this comment is no longer open." in visit.page
+    assert "Not dismissed: you have dismissed this comment." in visit.page
     assert visit.platform.received == []
 
 
@@ -226,6 +226,7 @@ def test_a_reply_without_a_clear_answer_is_never_sent_again(store: Store) -> Non
     visit.click_send()
 
     assert len(visit.platform.received) == 1
+    assert "Not sent: a reply was started and may have arrived." in visit.page
     assert "Nothing is waiting for you" in Visit(store).page
 
 

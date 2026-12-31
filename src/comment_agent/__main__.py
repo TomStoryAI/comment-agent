@@ -9,6 +9,7 @@ from comment_agent.store import Store
 from comment_agent.web import create_app
 
 # In the project folder, wherever the program is started from. Git ignores everything in "data".
+# Delete the file to get the sample comment back.
 DATABASE = Path(__file__).parents[2] / "data" / "sample.sqlite3"
 
 

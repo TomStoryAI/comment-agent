@@ -21,9 +21,10 @@ class Store:
         self._file = file
         self._change("CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, state TEXT NOT NULL) STRICT")
 
-    def ids(self) -> set[str]:
+    def states(self) -> dict[str, State]:
         with closing(sqlite3.connect(self._file)) as database:
-            return {comment_id for (comment_id,) in database.execute("SELECT id FROM comments")}
+            rows = database.execute("SELECT id, state FROM comments")
+            return {comment_id: State(state) for comment_id, state in rows}
 
     def add(self, comment_id: str, state: State) -> bool:
         """Returns False if the comment already has an entry. Of two calls at once, one gets True."""
@@ -36,7 +37,7 @@ class Store:
         self._change("DELETE FROM comments WHERE id = ?", comment_id)
 
     def _change(self, sql: str, *values: str) -> int:
-        """Returns how many entries changed."""
+        """Returns how many entries were added, changed or removed."""
         # "closing" closes the connection, the second "database" saves the change.
         with closing(sqlite3.connect(self._file)) as database, database:
             return database.execute(sql, values).rowcount

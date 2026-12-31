@@ -88,7 +88,8 @@ ordinary code.
 
 ### Architecture
 
-- The desk is given a platform and a drafter when the program starts. Each has a fake and a real version behind the same small interface.
+- The desk is given a platform, a drafter and the database when the program starts.
+  Platform and drafter each have a fake and a real version behind the same small interface.
 - Dependencies point inwards. These rules are checked by a tool (`import-linter`) in every pull request:
   1. The page talks to the desk and to nothing else of ours.
   2. The desk knows the interfaces of platform and drafter, but not YouTube and not Anthropic.
