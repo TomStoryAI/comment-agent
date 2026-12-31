@@ -5,12 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from html import unescape
 from pathlib import Path
-from threading import Barrier
-from time import monotonic
+from threading import Barrier, Event
+from time import monotonic, sleep
 
 import pytest
 
-from comment_agent.__main__ import read_persona, start_looking
+from comment_agent.__main__ import read_persona, start_background_work
 from comment_agent.desk import Desk
 from comment_agent.drafter import Draft, Kind
 from comment_agent.fake_drafter import FakeDrafter
@@ -18,6 +18,7 @@ from comment_agent.fake_platform import FakePlatform
 from comment_agent.reply_check import CheckedReply
 from comment_agent.sample import SAMPLE_COMMENTS, SAMPLE_DRAFTS
 from comment_agent.store import Store
+from comment_agent.video_platform import Comment
 from comment_agent.web import create_app
 
 PERSONA = "You are friendly."
@@ -50,6 +51,7 @@ class Visit:
         self.desk = Desk(self.platform, self.drafter, PERSONA, store, self.clock)
         self._browser = create_app(self.desk).test_client()
         self.page = ""
+        self.desk.refresh()
         self.open()
 
     def open(self) -> None:
@@ -57,13 +59,16 @@ class Visit:
 
     def click_send(self, typed: str | None = None) -> None:
         """Sends the form on the page as it is, or with the text the owner typed instead."""
-        [address] = re.findall(r'<form method="post" action="([^"]+)"', self.page)
+        [address] = re.findall(r'action="([^"]+/send)"', self.page)
         text = self.reply_box() if typed is None else typed
         self.post(address, {"text": text})
 
     def click_dismiss(self) -> None:
-        [address] = re.findall(r'formaction="([^"]+)"', self.page)
+        [address] = re.findall(r'formaction="([^"]+/dismiss)"', self.page)
         self.post(address, {})
+
+    def click_refresh(self) -> None:
+        self.post("/refresh", {})
 
     def click_it_is_there(self) -> None:
         [address] = re.findall(r'action="([^"]+/there)"', self.page)
@@ -74,9 +79,9 @@ class Visit:
         self.post(address, {})
 
     def after(self, minutes: int) -> None:
-        """Lets time pass, gives the program its regular chance to look, and opens the page again."""
+        """Lets time pass, lets the program do its regular work, and opens the page again."""
         self.clock.now += timedelta(minutes=minutes)
-        self.desk.look_where_due()
+        self.desk.do_what_is_due()
         self.open()
 
     def post(self, address: str, form: dict[str, str]) -> None:
@@ -441,10 +446,10 @@ def test_an_unclear_reply_is_shown_even_if_the_platform_does_not_list_its_commen
 def test_the_program_looks_by_itself_in_the_background(unclear: Visit) -> None:
     unclear.clock.now += timedelta(hours=8)
 
-    start_looking(unclear.desk)
+    start_background_work(unclear.desk)
 
     end = monotonic() + 5
-    while UNCLEAR in unclear.page and monotonic() < end:
+    while "Nothing is waiting for you" not in unclear.page and monotonic() < end:
         unclear.open()
     assert "Nothing is waiting for you" in unclear.page
 
@@ -476,6 +481,10 @@ def test_nothing_is_sent_when_the_platform_cannot_be_reached_before_sending(stor
     assert visit.platform.received == []
 
 
+def comments(count: int) -> list[Comment]:
+    return [Comment(f"id-{n}", "Sample Viewer", f"Question {n}?", "A video") for n in range(count)]
+
+
 def test_the_model_gets_the_persona_the_title_and_the_comment_but_no_name(store: Store) -> None:
     visit = Visit(store)
 
@@ -498,6 +507,217 @@ def test_the_page_shows_when_the_model_has_no_reply(store: Store, kind: Kind, no
     assert visit.reply_box() == ""
 
 
+def test_a_round_writes_at_most_20_drafts_and_says_how_many_are_left(store: Store) -> None:
+    visit = Visit(store, platform=FakePlatform(comments(45)))
+    assert visit.reply_boxes() == ["Thank you!"] * 20 + [""] * 25
+    assert "25 comments have no draft yet." in visit.page
+
+    visit.click_refresh()
+    assert "5 comments have no draft yet." in visit.page
+
+    visit.click_refresh()
+    assert visit.reply_boxes() == ["Thank you!"] * 45
+    assert "no draft yet" not in visit.page
+    assert len(visit.drafter.asked) == 45
+    assert visit.platform.received == []
+
+
+def test_a_draft_that_fails_does_not_affect_the_others_and_refresh_tries_again(store: Store) -> None:
+    drafter = FakeDrafter(Draft(Kind.REPLY, "Thank you!"))
+    drafter.fails_on = {"Question 1?"}
+    visit = Visit(store, platform=FakePlatform(comments(3)), drafter=drafter)
+
+    assert visit.reply_boxes() == ["Thank you!", "", "Thank you!"]
+    assert visit.page.count("The draft failed.") == 1
+
+    drafter.fails_on = set()
+    visit.click_refresh()
+
+    assert visit.reply_boxes() == ["Thank you!"] * 3
+    assert "The draft failed." not in visit.page
+    assert len(drafter.asked) == 4
+
+
+def test_drafts_that_keep_failing_do_not_block_the_ones_behind_them(store: Store) -> None:
+    drafter = FakeDrafter(Draft(Kind.REPLY, "Thank you!"))
+    drafter.fails_on = {f"Question {n}?" for n in range(20)}
+    visit = Visit(store, platform=FakePlatform(comments(21)), drafter=drafter)
+
+    visit.click_refresh()
+
+    assert visit.reply_boxes()[20] == "Thank you!"
+
+
+def test_every_failed_draft_gets_another_try_before_one_gets_a_third(store: Store) -> None:
+    drafter = FakeDrafter(Draft(Kind.REPLY, "Thank you!"))
+    drafter.fails_on = {f"Question {n}?" for n in range(25)}
+    visit = Visit(store, platform=FakePlatform(comments(25)), drafter=drafter)
+    visit.click_refresh()
+
+    drafter.fails_on = {f"Question {n}?" for n in range(20)}
+    visit.click_refresh()
+
+    assert visit.reply_boxes()[20:] == ["Thank you!"] * 5
+
+
+def test_a_comment_the_platform_lists_twice_is_drafted_and_shown_once(store: Store) -> None:
+    visit = Visit(store, platform=FakePlatform(comments(1) * 2))
+
+    assert visit.reply_box() == "Thank you!"
+    assert len(visit.drafter.asked) == 1
+
+
+def test_the_page_is_there_while_the_first_drafts_are_being_written(store: Store) -> None:
+    page_was_opened = Event()
+
+    class SlowDrafter(FakeDrafter):
+        def draft(self, persona: str, video_title: str, comment: str) -> Draft:
+            assert page_was_opened.wait(timeout=5)
+            return super().draft(persona, video_title, comment)
+
+    desk = Desk(FakePlatform(), SlowDrafter(Draft(Kind.REPLY, "Glad it helped!")), PERSONA, store)
+    browser = create_app(desk).test_client()
+
+    start_background_work(desk)
+    page = browser.get("/").text
+    page_was_opened.set()
+
+    assert "Drafts are being written right now." in page
+    assert "Nothing is waiting for you" not in page
+    end = monotonic() + 5
+    while "Drafts are being written" in page and monotonic() < end:
+        page = browser.get("/").text
+    assert "Glad it helped!" in page
+
+
+def test_refresh_finds_new_comments_and_keeps_the_drafts_it_has(store: Store) -> None:
+    visit = Visit(store, platform=FakePlatform(comments(1)))
+
+    visit.platform.comments = comments(2)
+    visit.click_refresh()
+
+    assert visit.reply_boxes() == ["Thank you!"] * 2
+    assert [comment for _, _, comment in visit.drafter.asked] == ["Question 0?", "Question 1?"]
+    assert visit.platform.received == []
+
+
+def test_two_clicks_on_refresh_at_the_same_moment_are_one_round(store: Store) -> None:
+    both_have_clicked = Barrier(2, timeout=5)
+
+    class SlowDrafter(FakeDrafter):
+        def draft(self, persona: str, video_title: str, comment: str) -> Draft:
+            if len(self.asked) == 20:
+                both_have_clicked.wait()
+                sleep(0.2)  # The second click arrives while this round is running.
+            return super().draft(persona, video_title, comment)
+
+    visit = Visit(
+        store, platform=FakePlatform(comments(60)), drafter=SlowDrafter(Draft(Kind.REPLY, "Thank you!"))
+    )
+
+    def click_again() -> None:
+        both_have_clicked.wait()
+        visit.click_refresh()
+
+    with ThreadPoolExecutor() as threads:
+        clicks = [threads.submit(visit.click_refresh), threads.submit(click_again)]
+    for click in clicks:
+        click.result()
+
+    assert len(visit.drafter.asked) == 40
+
+
+def test_when_the_platform_cannot_be_reached_the_page_says_so_and_keeps_what_it_has(store: Store) -> None:
+    platform = FakePlatform()
+    platform.is_unreachable = True
+    visit = Visit(store, platform=platform)
+    assert "The comments could not be collected" in visit.page
+    assert "Nothing is waiting for you" not in visit.page
+
+    platform.is_unreachable = False
+    visit.click_refresh()
+    assert "could not be collected" not in visit.page
+    assert visit.reply_box() == "Thank you!"
+
+    platform.is_unreachable = True
+    visit.click_refresh()
+    assert "The comments could not be collected" in visit.page
+    assert visit.reply_box() == "Thank you!"
+
+
+def test_refresh_keeps_the_text_of_an_unclear_comment_the_platform_no_longer_lists(unclear: Visit) -> None:
+    unclear.platform.comments = []
+
+    unclear.click_refresh()
+
+    assert UNCLEAR in unclear.page
+    assert "How long did this take you?" in unclear.page
+
+
+def test_an_unsent_draft_survives_a_restart_and_is_not_paid_for_twice(store: Store) -> None:
+    Visit(store, draft="The first draft.")
+
+    after_restart = Visit(store, draft="Another draft.")
+
+    assert after_restart.reply_box() == "The first draft."
+    assert after_restart.drafter.asked == []
+
+
+def test_a_draft_is_replaced_when_it_is_30_days_old(store: Store) -> None:
+    visit = Visit(store, draft="The first draft.")
+
+    visit.clock.now += timedelta(days=29)
+    assert Visit(store, draft="A new draft.", clock=visit.clock).reply_box() == "The first draft."
+
+    visit.clock.now += timedelta(days=1)
+    assert Visit(store, draft="A new draft.", clock=visit.clock).reply_box() == "A new draft."
+
+
+def test_a_draft_is_deleted_after_30_days_while_the_program_keeps_running(
+    store: Store, tmp_path: Path
+) -> None:
+    visit = Visit(store, draft="Glad it helped!")
+
+    visit.after(minutes=30 * 24 * 60)
+
+    [file] = tmp_path.iterdir()
+    assert b"Glad it helped" not in file.read_bytes()
+    assert "1 comment has no draft yet." in visit.page
+
+
+def test_an_unsent_draft_is_stored_and_a_dismissed_one_is_gone_from_the_file(
+    store: Store, tmp_path: Path
+) -> None:
+    visit = Visit(store, draft="Glad it helped!")
+    [file] = tmp_path.iterdir()
+    assert b"Glad it helped" in file.read_bytes()
+
+    visit.click_dismiss()
+
+    assert b"Glad it helped" not in file.read_bytes()
+
+
+def test_a_draft_that_is_ready_after_the_comment_was_dismissed_is_not_kept(
+    store: Store, tmp_path: Path
+) -> None:
+    class DismissedMeanwhile(FakeDrafter):
+        def draft(self, persona: str, video_title: str, comment: str) -> Draft:
+            if visits:
+                visits[0].click_dismiss()
+            return super().draft(persona, video_title, comment)
+
+    visits: list[Visit] = []
+    drafter = DismissedMeanwhile(Draft(Kind.REPLY, "Glad it helped!"))
+    drafter.fails_on = {"How long did this take you?"}
+    visits.append(Visit(store, drafter=drafter))
+    drafter.fails_on = set()
+
+    visits[0].click_refresh()
+
+    [file] = tmp_path.iterdir()
+    assert b"Glad it helped" not in file.read_bytes()
+
+
 def test_the_own_persona_wins_over_the_example(tmp_path: Path) -> None:
     (tmp_path / "persona.example.md").write_text("example", encoding="utf8")
     assert read_persona(tmp_path) == "example"
@@ -517,12 +737,16 @@ def test_the_sample_shows_every_kind_of_draft(store: Store) -> None:
     assert any(visit.reply_boxes())
 
 
-def test_the_database_contains_no_names_and_no_texts(store: Store, tmp_path: Path) -> None:
-    Visit(store, draft="Glad it helped!").click_send()
-
+def test_the_database_contains_no_names_no_comments_and_no_sent_texts(store: Store, tmp_path: Path) -> None:
+    visit = Visit(store, draft="Glad it helped!")
     [file] = tmp_path.iterdir()
-    content = file.read_bytes()
+    before_sending = file.read_bytes()
 
-    assert b"sample-1" in content
-    for private in (b"Sample Viewer", b"How long", b"bookshelf", b"Glad it helped"):
-        assert private not in content
+    visit.click_send()
+    after_sending = file.read_bytes()
+
+    assert b"sample-1" in after_sending
+    assert b"Glad it helped" not in after_sending
+    for private in (b"Sample Viewer", b"How long", b"bookshelf"):
+        assert private not in before_sending
+        assert private not in after_sending

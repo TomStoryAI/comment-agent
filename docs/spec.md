@@ -44,12 +44,14 @@ ordinary code.
 
 - One running copy serves one channel and one persona. A second copy refuses to start.
 - The program collects comments when it starts and when I press "Refresh". There is no timer for new comments.
+  The page is there from the first moment and says when drafts are still being written.
 - Each open comment without a draft then gets one, at most 20 per round. The page says how many are left.
 - One model call per comment. The model gets the persona, the video title and the comment, but not the commenter's name. It has no tools,
   files or logins.
 - The model answers with one of three results: a reply, "skip", or "this one is for you".
 - A draft that fails the check is not shown as a draft. The page shows the reason, and I can write my own reply.
 - If a model call fails, that comment says so. The other comments are not affected, and the next "Refresh" tries again.
+  Comments that failed before wait behind the others.
 - The model is Claude Haiku 5.5, called through Anthropic's Python package.
 
 ### The check
@@ -77,7 +79,7 @@ ordinary code.
 
 - One SQLite file on this computer: comment IDs, states, times, costs and unsent drafts.
 - No names and no comment texts are stored. They live in memory while the program runs.
-- A draft is deleted when its comment is sent or dismissed, or when it is 30 days old.
+- A draft is deleted when its comment is sent, dismissed or answered elsewhere, or when the draft is 30 days old.
 - The database, my persona and all logins are ignored by git from the first commit. The repository contains an example persona.
 - Logs contain states, times and costs. Never names, texts or tokens.
 

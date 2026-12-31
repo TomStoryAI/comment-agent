@@ -25,11 +25,24 @@ def create_app(desk: Desk) -> Flask:
         return response
 
     def page(**details: str | None) -> str:
-        return render_template("page.html", waiting=desk.waiting(), locked=desk.locked(), **details)
+        return render_template(
+            "page.html",
+            # Asked first: a draft that gets ready in between is then shown, and not missing without a word.
+            is_refreshing=desk.is_refreshing(),
+            waiting=desk.waiting(),
+            locked=desk.locked(),
+            could_not_collect=desk.could_not_collect,
+            **details,
+        )
 
     @app.get("/")
     def show() -> str:
         return page(done=request.args.get("done"))
+
+    @app.post("/refresh")
+    def refresh() -> Response:
+        desk.refresh()
+        return redirect(url_for("show", done="refreshed"))
 
     @app.post("/comments/<comment_id>/send")
     def send(comment_id: str) -> str | Response:

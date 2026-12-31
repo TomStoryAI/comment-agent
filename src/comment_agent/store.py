@@ -1,4 +1,7 @@
-"""Remembers on disk what happened to each comment. Only IDs, states and times, never names or texts."""
+"""Remembers on disk what happened to each comment, and the drafts that are not sent yet.
+
+Never the names or texts of commenters.
+"""
 
 import sqlite3
 from contextlib import closing
@@ -6,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
+
+from comment_agent.drafter import Draft, Kind
 
 
 class State(StrEnum):
@@ -23,16 +28,24 @@ class Entry:
     look_at: datetime | None = None
 
 
+TABLES = """
+    CREATE TABLE IF NOT EXISTS comments (
+        id TEXT PRIMARY KEY, state TEXT NOT NULL, look_at TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS drafts (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL
+    ) STRICT;
+"""
+
+
 class Store:
     """At most one entry per comment. A comment without an entry is open."""
 
     def __init__(self, file: Path) -> None:
         file.parent.mkdir(parents=True, exist_ok=True)
         self._file = file
-        self._write(
-            "CREATE TABLE IF NOT EXISTS comments "
-            "(id TEXT PRIMARY KEY, state TEXT NOT NULL, look_at TEXT) STRICT"
-        )
+        with closing(sqlite3.connect(file)) as database:
+            database.executescript(TABLES)
 
     def entries(self) -> dict[str, Entry]:
         with closing(sqlite3.connect(self._file)) as database:
@@ -65,11 +78,36 @@ class Store:
         """For a reply that has certainly arrived, whatever the entry says."""
         self._write("INSERT OR REPLACE INTO comments VALUES (?, ?, NULL)", comment_id, State.SENT)
 
+    def drafts(self) -> dict[str, Draft]:
+        with closing(sqlite3.connect(self._file)) as database:
+            rows = database.execute("SELECT id, kind, text FROM drafts")
+            return {comment_id: Draft(Kind(kind), text) for comment_id, kind, text in rows}
+
+    def keep_draft(self, comment_id: str, draft: Draft, now: datetime) -> None:
+        self._write(
+            "INSERT OR REPLACE INTO drafts VALUES (?, ?, ?, ?)",
+            comment_id,
+            draft.kind,
+            draft.text,
+            now.isoformat(),
+        )
+
+    def delete_drafts_until(self, time: datetime) -> None:
+        self._write("DELETE FROM drafts WHERE created_at <= ?", time.isoformat())
+
     def _write(self, sql: str, *values: str | None) -> bool:
-        """Returns whether an entry was added, changed or removed."""
-        # "closing" closes the connection, the second "database" saves the change.
+        """Returns whether exactly one row was added, changed or removed."""
+        # "closing" closes the connection, the second "database" saves all changes together or none.
         with closing(sqlite3.connect(self._file)) as database, database:
-            return database.execute(sql, values).rowcount == 1
+            # Without this, a deleted draft could still be read in the file.
+            database.execute("PRAGMA secure_delete = ON")
+            changed = database.execute(sql, values).rowcount == 1
+            # A finished comment has no draft, also when the draft arrives after the comment was finished.
+            database.execute(
+                "DELETE FROM drafts WHERE id IN (SELECT id FROM comments WHERE state IN (?, ?, ?))",
+                (State.SENT, State.ANSWERED_ELSEWHERE, State.DISMISSED),
+            )
+            return changed
 
 
 def _columns(entry: Entry) -> tuple[str, str | None]:
