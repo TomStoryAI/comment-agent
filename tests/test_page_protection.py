@@ -22,7 +22,9 @@ def platform() -> FakePlatform:
 
 @pytest.fixture
 def browser(platform: FakePlatform, store: Store) -> FlaskClient:
-    return create_app(Desk(platform, FakeDrafter(Draft(Kind.REPLY, "Thank you!")), "", store)).test_client()
+    desk = Desk(platform, FakeDrafter(Draft(Kind.REPLY, "Thank you!")), "", store)
+    desk.refresh()
+    return create_app(desk).test_client()
 
 
 # A browser says in the "Origin" header which website a form was sent from. A website cannot change that.
@@ -37,6 +39,13 @@ def test_a_form_on_another_website_cannot_send(
 
     assert answer.status_code == 403
     assert platform.received == []
+
+
+def test_a_form_on_another_website_cannot_refresh(browser: FlaskClient) -> None:
+    # Every round of drafts will cost money.
+    answer = browser.post("/refresh", headers={"Origin": "https://other.example"})
+
+    assert answer.status_code == 403
 
 
 def test_a_form_on_another_website_cannot_dismiss(browser: FlaskClient) -> None:
@@ -110,6 +119,7 @@ def test_html_in_a_comment_or_a_draft_is_shown_as_plain_text(store: Store) -> No
     html = "</textarea><script>alert(1)</script>"
     comment = Comment(id="1", author=f"author {html}", text=f"text {html}", video_title=f"title {html}")
     desk = Desk(FakePlatform([comment]), FakeDrafter(Draft(Kind.REPLY, f"draft {html}")), "", store)
+    desk.refresh()
 
     page = create_app(desk).test_client().get("/").text
 

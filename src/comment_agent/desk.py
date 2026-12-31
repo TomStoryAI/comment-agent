@@ -1,9 +1,11 @@
 """The heart of the program: collects comments, gets a draft for each, sends what the owner approves."""
 
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from threading import Lock
 
 from comment_agent.drafter import Draft, Drafter, Kind
 from comment_agent.reply_check import CheckedReply, Refused
@@ -14,6 +16,8 @@ log = logging.getLogger(__name__)
 
 # Gives a new reply time to show up on the platform.
 WAIT_BEFORE_LOOKING = timedelta(minutes=20)
+DRAFTS_PER_ROUND = 20
+KEEP_DRAFTS_FOR = timedelta(days=30)
 
 WHY_CLOSED = {
     State.SENDING: "your reply is being sent right now",
@@ -38,6 +42,7 @@ class Waiting:
     # Empty if there is no reply to suggest. The note then says why.
     suggestion: str = ""
     note: str = ""
+    is_left_for_the_next_round: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,28 +75,48 @@ class Desk:
         clock: Callable[[], datetime] = _now,
     ) -> None:
         self._platform = platform
+        self._drafter = drafter
+        self._persona = persona
         self._store = store
         self._clock = clock
         for comment_id, entry in store.entries().items():
             if entry.state == State.SENDING:
                 # The program ended in the middle of this send.
                 store.change(comment_id, entry, Entry(State.UNCLEAR, entry.look_at))
-        # An unclear one is collected too, because the owner may open it again.
-        settled = {key for key, entry in store.entries().items() if entry.state != State.UNCLEAR}
-        self._collected = [
-            _with_draft(comment, drafter.draft(persona, comment.video_title, comment.text))
-            for comment in platform.open_comments()
-            if comment.id not in settled
-        ]
+        self._collected: dict[str, Comment] = {}
+        self._failures = Counter[str]()
+        self._refreshing = Lock()
+        self._rounds = 0
+        self.could_not_collect = False
+
+    def refresh(self) -> None:
+        """Collects the open comments and writes the missing drafts. Never sends anything."""
+        rounds_before = self._rounds
+        with self._refreshing:
+            if self._rounds != rounds_before:
+                return  # Another click has just done it. A second round would cost money again.
+            try:
+                self._delete_old_drafts()
+                self._collect()
+                self._write_drafts()
+            finally:
+                self._rounds += 1
+
+    def is_refreshing(self) -> bool:
+        """Also true before the first round, because nothing has been collected then."""
+        return self._rounds == 0 or self._refreshing.locked()
 
     def waiting(self) -> list[Waiting]:
-        entries = self._store.entries()
-        return [item for item in self._collected if item.comment.id not in entries]
+        entries, drafts = self._store.entries(), self._store.drafts()
+        return [
+            self._with_draft(comment, drafts.get(comment.id))
+            for comment in self._collected.values()
+            if comment.id not in entries
+        ]
 
     def locked(self) -> list[Locked]:
-        comments = {item.comment.id: item.comment for item in self._collected}
         return [
-            Locked(comment_id, comments.get(comment_id), entry.state == State.SENDING, entry.look_at)
+            Locked(comment_id, self._collected.get(comment_id), entry.state == State.SENDING, entry.look_at)
             for comment_id, entry in self._store.entries().items()
             if entry.state in (State.SENDING, State.UNCLEAR)
         ]
@@ -131,8 +156,16 @@ class Desk:
         self._store.mark_sent(comment_id)
         return None
 
-    def look_where_due(self) -> None:
-        """Looks on the platform whether unclear replies have arrived. Never sends anything."""
+    def do_what_is_due(self) -> None:
+        """The regular work in the background. Never sends anything."""
+        self._delete_old_drafts()
+        self._look_for_unclear_replies()
+
+    def _delete_old_drafts(self) -> None:
+        self._store.delete_drafts_until(self._clock() - KEEP_DRAFTS_FOR)
+
+    def _look_for_unclear_replies(self) -> None:
+        """Looks on the platform whether unclear replies have arrived."""
         for comment_id, entry in self._store.entries().items():
             # A send that is still running is left alone, however long it takes.
             if entry.state != State.UNCLEAR or entry.look_at is None or entry.look_at > self._clock():
@@ -168,10 +201,51 @@ class Desk:
             return self._why_closed(comment_id) or OTHER_CLICK_WAS_FASTER
         return None
 
+    def _collect(self) -> None:
+        try:
+            listed = {comment.id: comment for comment in self._platform.open_comments()}
+        except Exception as problem:
+            log.warning("Collecting the comments failed: %s", type(problem).__name__)
+            self.could_not_collect = True
+            return
+        # The platform no longer lists an unclear comment if the reply has arrived. The page still needs it.
+        locked = {item.comment_id: item.comment for item in self.locked() if item.comment}
+        self._collected = locked | listed
+        self.could_not_collect = False
+
+    def _write_drafts(self) -> None:
+        done = self._store.drafts().keys() | self._store.entries().keys()
+        missing = [comment for comment in self._collected.values() if comment.id not in done]
+        # The ones that failed most often come last, so that they cannot block the others.
+        missing.sort(key=lambda comment: self._failures[comment.id])
+        for comment in missing[:DRAFTS_PER_ROUND]:
+            try:
+                draft = self._drafter.draft(self._persona, comment.video_title, comment.text)
+            except Exception as problem:
+                log.warning("A draft failed: %s", type(problem).__name__)
+                self._failures[comment.id] += 1
+                continue
+            # An error here ends the round: no money for drafts that cannot be kept.
+            self._store.keep_draft(comment.id, draft, self._clock())
+
+    def _with_draft(self, comment: Comment, draft: Draft | None) -> Waiting:
+        if draft is None:
+            if self._failures[comment.id]:
+                return Waiting(comment, note='The draft failed. "Refresh" tries again.')
+            return Waiting(comment, note="No draft yet.", is_left_for_the_next_round=True)
+        if draft.kind == Kind.REPLY:
+            try:
+                return Waiting(comment, suggestion=CheckedReply(draft.text).text)
+            except Refused as problem:
+                return Waiting(
+                    comment, note=f"The draft broke a rule: {problem}. Please write your own reply."
+                )
+        return Waiting(comment, note=NOTES[draft.kind])
+
     def _why_closed(self, comment_id: str) -> str | None:
         if entry := self._store.entries().get(comment_id):
             return WHY_CLOSED[entry.state]
-        if all(item.comment.id != comment_id for item in self._collected):
+        if comment_id not in self._collected:
             return "this comment is not on the page"
         return None
 
@@ -182,12 +256,3 @@ class Desk:
         except Exception as problem:
             log.warning("A look on the platform failed: %s", type(problem).__name__)
             return None
-
-
-def _with_draft(comment: Comment, draft: Draft) -> Waiting:
-    if draft.kind == Kind.REPLY:
-        try:
-            return Waiting(comment, suggestion=CheckedReply(draft.text).text)
-        except Refused as problem:
-            return Waiting(comment, note=f"The draft broke a rule: {problem}. Please write your own reply.")
-    return Waiting(comment, note=NOTES[draft.kind])

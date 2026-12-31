@@ -32,20 +32,21 @@ def read_persona(folder: Path) -> str:
     return (own if own.exists() else folder / "persona.example.md").read_text(encoding="utf8")
 
 
-def keep_looking(desk: Desk) -> None:
-    """Runs beside the page. The first look happens at once, so an overdue one does not wait."""
+def keep_working(desk: Desk) -> None:
     while True:
         try:
-            desk.look_where_due()
+            desk.do_what_is_due()
         except Exception as problem:
-            # Without this, one locked database would end all looks until the next start.
-            log.warning("Looking for unclear replies failed: %s", type(problem).__name__)
+            # Without this, one locked database would end the regular work until the next start.
+            log.warning("The regular work failed: %s", type(problem).__name__)
         time.sleep(30)
 
 
-def start_looking(desk: Desk) -> None:
-    # A daemon thread ends together with the program.
-    Thread(target=keep_looking, args=(desk,), daemon=True).start()
+def start_background_work(desk: Desk) -> None:
+    """Runs beside the page, so that the page is there while the first drafts are being written."""
+    # Daemon threads end together with the program.
+    Thread(target=keep_working, args=(desk,), daemon=True).start()
+    Thread(target=desk.refresh, daemon=True).start()
 
 
 def something_uses_our_port() -> bool:
@@ -61,7 +62,7 @@ def main() -> None:
         sys.exit(f"Port {PORT} is in use. Is comment-agent already running?")
     drafter = FakeDrafter(Draft(Kind.SKIP), SAMPLE_DRAFTS)
     desk = Desk(FakePlatform(SAMPLE_COMMENTS), drafter, read_persona(PROJECT), Store(DATABASE))
-    start_looking(desk)
+    start_background_work(desk)
     create_app(desk).run(host=HOST, port=PORT)
 
 

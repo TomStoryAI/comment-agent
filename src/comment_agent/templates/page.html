@@ -14,6 +14,8 @@
     {% if done == "unclear" %}<p role="alert">The platform gave no clear answer. Your reply may have arrived.</p>{% endif %}
     {% if done == "there" %}<p role="status">Noted: your reply is there.</p>{% endif %}
     {% if done == "not-there" %}<p role="status">Noted: your reply is not there. The comment is no longer locked.</p>{% endif %}
+    {% if done == "refreshed" and not could_not_collect %}<p role="status">Refreshed.</p>{% endif %}
+    {% if could_not_collect %}<p role="alert">The comments could not be collected, so this list may be out of date. "Refresh" tries again.</p>{% endif %}
     {% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
     {% if locked %}<h1>Unclear replies</h1>{% endif %}
     {% for item in locked %}
@@ -41,6 +43,13 @@
       </article>
     {% endfor %}
     <h1>Open comments</h1>
+    <form method="post" action="{{ url_for('refresh') }}"><button>Refresh</button></form>
+    {% set left = waiting | selectattr("is_left_for_the_next_round") | list | length %}
+    {% if is_refreshing %}
+      <p>Drafts are being written right now. Reload this page to see them.</p>
+    {% elif left %}
+      <p>{{ left }} {{ "comment has" if left == 1 else "comments have" }} no draft yet. "Refresh" writes the next ones.</p>
+    {% endif %}
     {% for item in waiting %}
       <article>
         <h2>{{ item.comment.video_title }}</h2>
@@ -53,7 +62,9 @@
         </form>
       </article>
     {% else %}
-      <p>{{ "No other comment is open." if locked else "Nothing is waiting for you." }}</p>
+      {% if not could_not_collect and not is_refreshing %}
+        <p>{{ "No other comment is open." if locked else "Nothing is waiting for you." }}</p>
+      {% endif %}
     {% endfor %}
   </body>
 </html>

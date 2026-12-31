@@ -15,7 +15,7 @@ SAMPLE_COMMENT = Comment(
 
 class FakePlatform:
     def __init__(self, comments: Sequence[Comment] = (SAMPLE_COMMENT,)) -> None:
-        self._comments = comments
+        self.comments = comments
         self.received: list[tuple[str, str]] = []
         self.answered_elsewhere: set[str] = set()
         self.refuses_because: str | None = None
@@ -24,7 +24,9 @@ class FakePlatform:
         self.is_unreachable = False
 
     def open_comments(self) -> Sequence[Comment]:
-        return self._comments
+        if self.is_unreachable:
+            raise ConnectionError
+        return self.comments
 
     def has_answered(self, comment_id: str) -> bool:
         if self.is_unreachable:
