@@ -10,13 +10,17 @@ from time import monotonic
 
 import pytest
 
-from comment_agent.__main__ import start_looking
+from comment_agent.__main__ import read_persona, start_looking
 from comment_agent.desk import Desk
+from comment_agent.drafter import Draft, Kind
 from comment_agent.fake_drafter import FakeDrafter
 from comment_agent.fake_platform import FakePlatform
 from comment_agent.reply_check import CheckedReply
+from comment_agent.sample import SAMPLE_COMMENTS, SAMPLE_DRAFTS
 from comment_agent.store import Store
 from comment_agent.web import create_app
+
+PERSONA = "You are friendly."
 
 
 class Clock:
@@ -38,10 +42,12 @@ class Visit:
         draft: str = "Thank you!",
         platform: FakePlatform | None = None,
         clock: Clock | None = None,
+        drafter: FakeDrafter | None = None,
     ) -> None:
         self.platform = platform or FakePlatform()
         self.clock = clock or Clock()
-        self.desk = Desk(self.platform, FakeDrafter(draft), store, self.clock)
+        self.drafter = drafter or FakeDrafter(Draft(Kind.REPLY, draft))
+        self.desk = Desk(self.platform, self.drafter, PERSONA, store, self.clock)
         self._browser = create_app(self.desk).test_client()
         self.page = ""
         self.open()
@@ -79,8 +85,13 @@ class Visit:
         ).text
 
     def reply_box(self) -> str:
-        [text] = re.findall(r"<textarea[^>]*>(.*?)</textarea>", self.page, re.DOTALL)
-        return unescape(text)
+        [text] = self.reply_boxes()
+        return text
+
+    def reply_boxes(self) -> list[str]:
+        return [
+            unescape(text) for text in re.findall(r"<textarea[^>]*>(.*?)</textarea>", self.page, re.DOTALL)
+        ]
 
 
 def test_page_shows_the_comment_the_video_title_and_the_draft(store: Store) -> None:
@@ -120,13 +131,15 @@ def test_a_second_click_sends_nothing_more(store: Store) -> None:
     assert "Not sent: this comment already has your reply." in visit.page
 
 
-def test_a_link_from_the_model_never_reaches_the_platform(store: Store) -> None:
+def test_a_draft_that_breaks_a_rule_is_not_shown_and_the_owner_can_write_a_reply(store: Store) -> None:
     visit = Visit(store, draft="More on https://example.com")
 
-    visit.click_send()
+    assert "example.com" not in visit.page
+    assert "The draft broke a rule: no links." in visit.page
+    assert visit.reply_box() == ""
 
-    assert visit.platform.received == []
-    assert "Not sent: no links" in visit.page
+    visit.click_send(typed="Plans are coming soon.")
+    assert visit.platform.received == [("sample-1", "Plans are coming soon.")]
 
 
 def test_a_link_from_the_owner_never_reaches_the_platform_and_can_be_corrected(store: Store) -> None:
@@ -461,6 +474,47 @@ def test_nothing_is_sent_when_the_platform_cannot_be_reached_before_sending(stor
     assert "Not sent: the platform cannot be reached" in visit.page
     assert visit.reply_box() == "About nine hours."
     assert visit.platform.received == []
+
+
+def test_the_model_gets_the_persona_the_title_and_the_comment_but_no_name(store: Store) -> None:
+    visit = Visit(store)
+
+    assert visit.drafter.asked == [
+        (PERSONA, "Building a bookshelf in one day", "How long did this take you?"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "note"),
+    [
+        (Kind.SKIP, "The model suggests to skip this one."),
+        (Kind.FOR_OWNER, "The model says: this one is for you."),
+    ],
+)
+def test_the_page_shows_when_the_model_has_no_reply(store: Store, kind: Kind, note: str) -> None:
+    visit = Visit(store, drafter=FakeDrafter(Draft(kind)))
+
+    assert note in visit.page
+    assert visit.reply_box() == ""
+
+
+def test_the_own_persona_wins_over_the_example(tmp_path: Path) -> None:
+    (tmp_path / "persona.example.md").write_text("example", encoding="utf8")
+    assert read_persona(tmp_path) == "example"
+
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "persona.md").write_text("Grüße", encoding="utf8")
+    assert read_persona(tmp_path) == "Grüße"
+
+
+def test_the_sample_shows_every_kind_of_draft(store: Store) -> None:
+    visit = Visit(
+        store, platform=FakePlatform(SAMPLE_COMMENTS), drafter=FakeDrafter(Draft(Kind.SKIP), SAMPLE_DRAFTS)
+    )
+
+    for note in ("suggests to skip", "this one is for you", "The draft broke a rule"):
+        assert note in visit.page
+    assert any(visit.reply_boxes())
 
 
 def test_the_database_contains_no_names_and_no_texts(store: Store, tmp_path: Path) -> None:

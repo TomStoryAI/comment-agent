@@ -5,18 +5,16 @@ from collections.abc import Sequence
 from comment_agent.reply_check import CheckedReply
 from comment_agent.video_platform import Comment, NotAccepted
 
-SAMPLE_COMMENTS = (
-    Comment(
-        id="sample-1",
-        author="Sample Viewer",
-        text="How long did this take you?",
-        video_title="Building a bookshelf in one day",
-    ),
+SAMPLE_COMMENT = Comment(
+    id="sample-1",
+    author="Sample Viewer",
+    text="How long did this take you?",
+    video_title="Building a bookshelf in one day",
 )
 
 
 class FakePlatform:
-    def __init__(self, comments: Sequence[Comment] = SAMPLE_COMMENTS) -> None:
+    def __init__(self, comments: Sequence[Comment] = (SAMPLE_COMMENT,)) -> None:
         self._comments = comments
         self.received: list[tuple[str, str]] = []
         self.answered_elsewhere: set[str] = set()

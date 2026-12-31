@@ -45,8 +45,9 @@
       <article>
         <h2>{{ item.comment.video_title }}</h2>
         <p><b>{{ item.comment.author }}</b>: {{ item.comment.text }}</p>
+        {% if item.note %}<p><i>{{ item.note }}</i></p>{% endif %}
         <form method="post" action="{{ url_for('send', comment_id=item.comment.id) }}">
-          <textarea name="text" rows="3" aria-label="Your reply">{{ typed if item.comment.id == refused_id else item.draft }}</textarea>
+          <textarea name="text" rows="3" aria-label="Your reply">{{ typed if item.comment.id == refused_id else item.suggestion }}</textarea>
           <button>Send this reply</button>
           <button formaction="{{ url_for('dismiss', comment_id=item.comment.id) }}">Dismiss without a reply</button>
         </form>

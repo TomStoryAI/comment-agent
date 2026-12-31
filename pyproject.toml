@@ -46,6 +46,7 @@ exhaustive = true
 # A part may use the parts below it, never the ones above or beside it.
 layers = [
     "__main__",
+    "sample",
     "web | fake_platform | fake_drafter",
     "desk",
     "video_platform | drafter | store",

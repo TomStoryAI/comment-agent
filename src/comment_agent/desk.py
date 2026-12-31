@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from comment_agent.drafter import Drafter
+from comment_agent.drafter import Draft, Drafter, Kind
 from comment_agent.reply_check import CheckedReply, Refused
 from comment_agent.store import Entry, State, Store
 from comment_agent.video_platform import Comment, NotAccepted, Platform
@@ -23,15 +23,21 @@ WHY_CLOSED = {
     State.DISMISSED: "you have dismissed this comment",
 }
 OTHER_CLICK_WAS_FASTER = "another click was faster, please look again"
+NOTES = {
+    Kind.SKIP: "The model suggests to skip this one.",
+    Kind.FOR_OWNER: "The model says: this one is for you.",
+}
 NOT_WAITING = "this reply is not waiting for your answer"
 
 
 @dataclass(frozen=True)
 class Waiting:
-    """A comment that waits for the owner, with the suggested reply."""
+    """A comment that waits for the owner."""
 
     comment: Comment
-    draft: str
+    # Empty if there is no reply to suggest. The note then says why.
+    suggestion: str = ""
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -56,7 +62,12 @@ def _now() -> datetime:
 
 class Desk:
     def __init__(
-        self, platform: Platform, drafter: Drafter, store: Store, clock: Callable[[], datetime] = _now
+        self,
+        platform: Platform,
+        drafter: Drafter,
+        persona: str,
+        store: Store,
+        clock: Callable[[], datetime] = _now,
     ) -> None:
         self._platform = platform
         self._store = store
@@ -68,7 +79,7 @@ class Desk:
         # An unclear one is collected too, because the owner may open it again.
         settled = {key for key, entry in store.entries().items() if entry.state != State.UNCLEAR}
         self._collected = [
-            Waiting(comment, drafter.draft(comment.video_title, comment.text))
+            _with_draft(comment, drafter.draft(persona, comment.video_title, comment.text))
             for comment in platform.open_comments()
             if comment.id not in settled
         ]
@@ -171,3 +182,12 @@ class Desk:
         except Exception as problem:
             log.warning("A look on the platform failed: %s", type(problem).__name__)
             return None
+
+
+def _with_draft(comment: Comment, draft: Draft) -> Waiting:
+    if draft.kind == Kind.REPLY:
+        try:
+            return Waiting(comment, suggestion=CheckedReply(draft.text).text)
+        except Refused as problem:
+            return Waiting(comment, note=f"The draft broke a rule: {problem}. Please write your own reply.")
+    return Waiting(comment, note=NOTES[draft.kind])
