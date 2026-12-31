@@ -5,7 +5,9 @@ description = "Drafts replies to the comments under your videos. You send each o
 license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
+    "anthropic>=2.25.0",
     "flask>=3.1.3",
+    "pydantic>=2.14.4",
 ]
 
 [build-system]
@@ -37,6 +39,7 @@ dev = [
 # The architecture rules from docs/spec.md. Run them with: uv run lint-imports
 [tool.importlinter]
 root_package = "comment_agent"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Dependencies point inwards, and every part has its place"
@@ -47,7 +50,7 @@ exhaustive = true
 layers = [
     "__main__",
     "sample",
-    "web | fake_platform | fake_drafter",
+    "web | fake_platform | fake_drafter | haiku_drafter",
     "desk",
     "store",
     "video_platform | drafter",
@@ -62,3 +65,9 @@ forbidden_modules = ["comment_agent.video_platform", "comment_agent.drafter", "c
 # A new part below the desk has to be added to this list too.
 # The desk uses these parts, so the page reaches them indirectly. That is fine.
 allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Only the real drafter and the start know Anthropic"
+type = "protected"
+protected_modules = ["anthropic"]
+allowed_importers = ["comment_agent.haiku_drafter", "comment_agent.__main__"]

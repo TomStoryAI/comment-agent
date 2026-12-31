@@ -52,7 +52,8 @@ ordinary code.
 - A draft that fails the check is not shown as a draft. The page shows the reason, and I can write my own reply.
 - If a model call fails, that comment says so. The other comments are not affected, and the next "Refresh" tries again.
   Comments that failed before wait behind the others.
-- The model is Claude Haiku 5.5, called through Anthropic's Python package.
+- The model is Claude Haiku 5.5, called through Anthropic's Python package. It is used only when I start the program with `--claude`.
+  Otherwise prepared answers are used, which cost nothing.
 - The page shows what each comment has cost and the total. An answer that is not usable counts too, because it is usually
   billed. A call without any answer, for example after a timeout, has no known cost and is missing from the total.
 

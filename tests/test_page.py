@@ -1,6 +1,7 @@
 """Uses the program the way the owner does: open the page, click, see what reached the platform."""
 
 import logging
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,7 @@ from time import monotonic, sleep
 
 import pytest
 
-from comment_agent.__main__ import read_persona, start_background_work
+from comment_agent.__main__ import choose_drafter, read_persona, start_background_work
 from comment_agent.desk import Desk
 from comment_agent.drafter import Draft, Kind, Result
 from comment_agent.fake_drafter import FakeDrafter
@@ -783,6 +784,23 @@ def test_the_log_names_the_cost_but_no_text(store: Store, caplog: pytest.LogCapt
     assert "$0.00009" in caplog.text
     for private in ("Sample Viewer", "How long", "bookshelf", "Glad it helped"):
         assert private not in caplog.text
+
+
+def test_without_being_asked_the_program_uses_the_fake_model() -> None:
+    assert isinstance(choose_drafter(use_claude=False), FakeDrafter)
+
+
+def test_the_real_model_without_a_login_ends_with_a_clear_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for name in [name for name in os.environ if name.startswith("ANTHROPIC_")]:
+        monkeypatch.delenv(name)
+    # An empty home folder, so that a real login on this computer is not found.
+    for name in ("HOME", "USERPROFILE", "APPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+
+    with pytest.raises(SystemExit, match="ant auth login"):
+        choose_drafter(use_claude=True)
 
 
 def test_the_database_contains_no_names_no_comments_and_no_sent_texts(store: Store, tmp_path: Path) -> None:
