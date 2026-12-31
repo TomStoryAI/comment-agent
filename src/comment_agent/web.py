@@ -26,7 +26,7 @@ def create_app(desk: Desk) -> Flask:
 
     @app.get("/")
     def show() -> str:
-        return render_template("page.html", waiting=desk.waiting(), sent="sent" in request.args)
+        return render_template("page.html", waiting=desk.waiting(), done=request.args.get("done"))
 
     @app.post("/comments/<comment_id>/send")
     def send(comment_id: str) -> str | Response:
@@ -34,9 +34,20 @@ def create_app(desk: Desk) -> Flask:
         problem = desk.send(comment_id, text)
         if problem is not None:
             return render_template(
-                "page.html", waiting=desk.waiting(), problem=problem, refused_id=comment_id, typed=text
+                "page.html",
+                waiting=desk.waiting(),
+                problem=f"Not sent: {problem}.",
+                refused_id=comment_id,
+                typed=text,
             )
         # A redirect, so that reloading the page does not send the form again.
-        return redirect(url_for("show", sent="yes"))
+        return redirect(url_for("show", done="sent"))
+
+    @app.post("/comments/<comment_id>/dismiss")
+    def dismiss(comment_id: str) -> str | Response:
+        problem = desk.dismiss(comment_id)
+        if problem is not None:
+            return render_template("page.html", waiting=desk.waiting(), problem=f"Not dismissed: {problem}.")
+        return redirect(url_for("show", done="dismissed"))
 
     return app
