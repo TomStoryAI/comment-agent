@@ -3,7 +3,7 @@
 from flask import Flask, abort, redirect, render_template, request, url_for
 from werkzeug.wrappers import Response
 
-from comment_agent.desk import Desk
+from comment_agent.desk import Desk, MayHaveArrived
 
 
 def create_app(desk: Desk) -> Flask:
@@ -24,22 +24,22 @@ def create_app(desk: Desk) -> Flask:
         response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
         return response
 
+    def page(**details: str | None) -> str:
+        return render_template("page.html", waiting=desk.waiting(), locked=desk.locked(), **details)
+
     @app.get("/")
     def show() -> str:
-        return render_template("page.html", waiting=desk.waiting(), done=request.args.get("done"))
+        return page(done=request.args.get("done"))
 
     @app.post("/comments/<comment_id>/send")
     def send(comment_id: str) -> str | Response:
         text = request.form["text"]
-        problem = desk.send(comment_id, text)
+        try:
+            problem = desk.send(comment_id, text)
+        except MayHaveArrived:
+            return redirect(url_for("show", done="unclear"))
         if problem is not None:
-            return render_template(
-                "page.html",
-                waiting=desk.waiting(),
-                problem=f"Not sent: {problem}.",
-                refused_id=comment_id,
-                typed=text,
-            )
+            return page(problem=f"Not sent: {problem}.", refused_id=comment_id, typed=text)
         # A redirect, so that reloading the page does not send the form again.
         return redirect(url_for("show", done="sent"))
 
@@ -47,7 +47,21 @@ def create_app(desk: Desk) -> Flask:
     def dismiss(comment_id: str) -> str | Response:
         problem = desk.dismiss(comment_id)
         if problem is not None:
-            return render_template("page.html", waiting=desk.waiting(), problem=f"Not dismissed: {problem}.")
+            return page(problem=f"Not dismissed: {problem}.")
         return redirect(url_for("show", done="dismissed"))
+
+    @app.post("/comments/<comment_id>/there")
+    def there(comment_id: str) -> str | Response:
+        problem = desk.settle(comment_id, arrived=True)
+        if problem is not None:
+            return page(problem=f"Nothing changed: {problem}.")
+        return redirect(url_for("show", done="there"))
+
+    @app.post("/comments/<comment_id>/not-there")
+    def not_there(comment_id: str) -> str | Response:
+        problem = desk.settle(comment_id, arrived=False)
+        if problem is not None:
+            return page(problem=f"Nothing changed: {problem}.")
+        return redirect(url_for("show", done="not-there"))
 
     return app

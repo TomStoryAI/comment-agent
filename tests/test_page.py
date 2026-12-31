@@ -2,12 +2,15 @@
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from html import unescape
 from pathlib import Path
 from threading import Barrier
+from time import monotonic
 
 import pytest
 
+from comment_agent.__main__ import start_looking
 from comment_agent.desk import Desk
 from comment_agent.fake_drafter import FakeDrafter
 from comment_agent.fake_platform import FakePlatform
@@ -16,12 +19,30 @@ from comment_agent.store import Store
 from comment_agent.web import create_app
 
 
+class Clock:
+    """Shows the time the test sets, so that no test has to wait."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
 class Visit:
     """One start of the program, with a browser in front and a fake platform behind."""
 
-    def __init__(self, store: Store, draft: str = "Thank you!", platform: FakePlatform | None = None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        draft: str = "Thank you!",
+        platform: FakePlatform | None = None,
+        clock: Clock | None = None,
+    ) -> None:
         self.platform = platform or FakePlatform()
-        self._browser = create_app(Desk(self.platform, FakeDrafter(draft), store)).test_client()
+        self.clock = clock or Clock()
+        self.desk = Desk(self.platform, FakeDrafter(draft), store, self.clock)
+        self._browser = create_app(self.desk).test_client()
         self.page = ""
         self.open()
 
@@ -32,13 +53,27 @@ class Visit:
         """Sends the form on the page as it is, or with the text the owner typed instead."""
         [address] = re.findall(r'<form method="post" action="([^"]+)"', self.page)
         text = self.reply_box() if typed is None else typed
-        self._post(address, {"text": text})
+        self.post(address, {"text": text})
 
     def click_dismiss(self) -> None:
         [address] = re.findall(r'formaction="([^"]+)"', self.page)
-        self._post(address, {})
+        self.post(address, {})
 
-    def _post(self, address: str, form: dict[str, str]) -> None:
+    def click_it_is_there(self) -> None:
+        [address] = re.findall(r'action="([^"]+/there)"', self.page)
+        self.post(address, {})
+
+    def click_it_is_not_there(self) -> None:
+        [address] = re.findall(r'formaction="([^"]+/not-there)"', self.page)
+        self.post(address, {})
+
+    def after(self, minutes: int) -> None:
+        """Lets time pass, gives the program its regular chance to look, and opens the page again."""
+        self.clock.now += timedelta(minutes=minutes)
+        self.desk.look_where_due()
+        self.open()
+
+    def post(self, address: str, form: dict[str, str]) -> None:
         self.page = self._browser.post(
             address, data=form, headers={"Origin": "http://localhost"}, follow_redirects=True
         ).text
@@ -209,25 +244,223 @@ def test_a_clear_no_from_the_platform_opens_the_comment_again(store: Store) -> N
     assert visit.platform.received == [("sample-1", "About nine hours.")]
 
 
-def test_a_reply_without_a_clear_answer_is_never_sent_again(store: Store) -> None:
-    class SilentPlatform(FakePlatform):
-        def reply(self, comment_id: str, reply: CheckedReply) -> None:
-            super().reply(comment_id, reply)
-            raise TimeoutError
-
-        def has_answered(self, comment_id: str) -> bool:
-            return False  # A new reply may take a while to show up.
-
-    visit = Visit(store, platform=SilentPlatform())
-    old_page = visit.page
+@pytest.fixture
+def unclear(store: Store) -> Visit:
+    """The owner has clicked on send. The reply has arrived, but the platform's answer got lost."""
+    visit = Visit(store)
+    visit.platform.loses_its_answer = True
     visit.click_send()
+    return visit
+
+
+UNCLEAR = "nobody knows whether it arrived"
+ASKS_ME = "did not find it"
+
+
+def test_an_unclear_reply_is_explained_and_locked_also_after_a_restart(store: Store) -> None:
+    visit = Visit(store)
+    old_page = visit.page
+    visit.platform.loses_its_answer = True
+    visit.platform.shows_replies = False  # A new reply may take a while to show up.
+    visit.click_send()
+
+    for page in (visit.page, Visit(store, platform=visit.platform, clock=visit.clock).page):
+        assert UNCLEAR in page
+        assert "How long did this take you?" in page
+        assert "Send this reply" not in page
+        assert "Reply sent." not in page
+        assert "Nothing is waiting for you" not in page
 
     visit.page = old_page
     visit.click_send()
 
-    assert len(visit.platform.received) == 1
     assert "Not sent: a reply was started and may have arrived." in visit.page
+    assert len(visit.platform.received) == 1
+
+
+def test_a_crash_while_sending_leaves_the_comment_locked_and_explained(store: Store) -> None:
+    class Crash(BaseException):
+        pass
+
+    class CrashingPlatform(FakePlatform):
+        def reply(self, comment_id: str, reply: CheckedReply) -> None:
+            raise Crash
+
+    with pytest.raises(Crash):
+        Visit(store, platform=CrashingPlatform()).click_send()
+
+    after_restart = Visit(store)
+
+    assert UNCLEAR in after_restart.page
+    assert "Send this reply" not in after_restart.page
+    assert ASKS_ME not in after_restart.page
+    after_restart.after(minutes=20)
+    assert ASKS_ME in after_restart.page
+
+
+def test_after_20_minutes_a_reply_that_is_there_counts_as_sent(unclear: Visit, store: Store) -> None:
+    unclear.after(minutes=19)
+    assert UNCLEAR in unclear.page
+
+    unclear.after(minutes=1)
+
+    assert "Nothing is waiting for you" in unclear.page
     assert "Nothing is waiting for you" in Visit(store).page
+    assert len(unclear.platform.received) == 1
+
+
+def test_a_reply_that_is_not_there_after_20_minutes_stays_locked_and_the_page_asks(unclear: Visit) -> None:
+    unclear.platform.shows_replies = False
+
+    unclear.after(minutes=20)
+    assert ASKS_ME in unclear.page
+    assert "Send this reply" not in unclear.page
+
+    unclear.after(minutes=60)
+    assert ASKS_ME in unclear.page
+    assert len(unclear.platform.received) == 1
+
+
+def test_a_look_that_fails_is_repeated_20_minutes_later(unclear: Visit) -> None:
+    unclear.platform.is_unreachable = True
+    unclear.after(minutes=20)
+    unclear.platform.is_unreachable = False
+
+    unclear.after(minutes=19)
+    assert UNCLEAR in unclear.page
+    assert ASKS_ME not in unclear.page
+
+    unclear.after(minutes=1)
+    assert "Nothing is waiting for you" in unclear.page
+
+
+def test_an_overdue_look_happens_at_the_first_chance_after_a_restart(unclear: Visit, store: Store) -> None:
+    unclear.clock.now += timedelta(hours=8)
+    after_restart = Visit(store, platform=unclear.platform, clock=unclear.clock)
+
+    after_restart.after(minutes=0)
+
+    assert "Nothing is waiting for you" in after_restart.page
+
+
+@pytest.mark.parametrize("minutes", [0, 20])
+def test_it_is_there_closes_the_comment(unclear: Visit, store: Store, minutes: int) -> None:
+    unclear.platform.shows_replies = False
+    unclear.after(minutes)
+
+    unclear.click_it_is_there()
+
+    assert "Nothing is waiting for you" in unclear.page
+    assert "Nothing is waiting for you" in Visit(store).page
+    assert len(unclear.platform.received) == 1
+
+
+@pytest.mark.parametrize("minutes", [0, 20])
+def test_it_is_not_there_opens_the_comment_again_and_sends_nothing(
+    unclear: Visit, store: Store, minutes: int
+) -> None:
+    unclear.platform.shows_replies = False
+    unclear.after(minutes)
+
+    unclear.click_it_is_not_there()
+
+    assert UNCLEAR not in unclear.page
+    assert unclear.reply_box() == "Thank you!"
+    assert len(unclear.platform.received) == 1
+
+    unclear.platform.loses_its_answer = False
+    unclear.click_send(typed="About nine hours.")
+    assert unclear.platform.received[1:] == [("sample-1", "About nine hours.")]
+
+
+def test_a_wrong_it_is_not_there_does_not_lead_to_a_second_reply(unclear: Visit) -> None:
+    unclear.click_it_is_not_there()
+    unclear.click_send()
+
+    assert "Not sent: the channel has already answered this comment." in unclear.page
+    assert len(unclear.platform.received) == 1
+
+
+def test_an_old_page_cannot_open_a_comment_that_is_already_settled(unclear: Visit) -> None:
+    old_page = unclear.page
+    unclear.click_it_is_there()
+
+    unclear.page = old_page
+    unclear.click_it_is_not_there()
+
+    assert "Nothing changed: this reply is not waiting for your answer." in unclear.page
+    assert "Send this reply" not in unclear.page
+
+
+def test_a_send_that_hangs_for_longer_than_20_minutes_cannot_lead_to_a_second_reply(store: Store) -> None:
+    class HangingPlatform(FakePlatform):
+        def reply(self, comment_id: str, reply: CheckedReply) -> None:
+            visit.after(minutes=21)
+            assert "being sent right now" in visit.page
+            assert "Nothing is waiting for you" not in visit.page
+            visit.post(f"/comments/{comment_id}/not-there", {})
+            assert "Nothing changed" in visit.page
+            visit.page = old_page
+            visit.click_send()
+            super().reply(comment_id, reply)
+
+    visit = Visit(store, platform=HangingPlatform())
+    old_page = visit.page
+
+    visit.click_send()
+
+    assert "Reply sent." in visit.page
+    assert "Nothing is waiting for you" in visit.page
+    assert len(visit.platform.received) == 1
+
+
+def test_an_unclear_reply_is_shown_even_if_the_platform_does_not_list_its_comment(
+    unclear: Visit, store: Store
+) -> None:
+    visit = Visit(store, platform=FakePlatform([]), clock=unclear.clock)
+    assert "Comment sample-1" in visit.page
+
+    visit.click_it_is_not_there()
+
+    assert "The comment is no longer locked." in visit.page
+
+
+def test_the_program_looks_by_itself_in_the_background(unclear: Visit) -> None:
+    unclear.clock.now += timedelta(hours=8)
+
+    start_looking(unclear.desk)
+
+    end = monotonic() + 5
+    while UNCLEAR in unclear.page and monotonic() < end:
+        unclear.open()
+    assert "Nothing is waiting for you" in unclear.page
+
+
+def test_the_owner_has_the_last_word_when_the_program_looks_at_the_same_moment(store: Store) -> None:
+    class OwnerClicksMeanwhile(FakePlatform):
+        def has_answered(self, comment_id: str) -> bool:
+            if self.received:
+                visit.click_it_is_there()
+            return False
+
+    visit = Visit(store, platform=OwnerClicksMeanwhile())
+    visit.platform.loses_its_answer = True
+    visit.click_send()
+
+    visit.after(minutes=20)
+
+    assert "Nothing is waiting for you" in visit.page
+
+
+def test_nothing_is_sent_when_the_platform_cannot_be_reached_before_sending(store: Store) -> None:
+    visit = Visit(store)
+    visit.platform.is_unreachable = True
+
+    visit.click_send(typed="About nine hours.")
+
+    assert "Not sent: the platform cannot be reached" in visit.page
+    assert visit.reply_box() == "About nine hours."
+    assert visit.platform.received == []
 
 
 def test_the_database_contains_no_names_and_no_texts(store: Store, tmp_path: Path) -> None:

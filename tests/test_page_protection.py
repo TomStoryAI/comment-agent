@@ -45,6 +45,21 @@ def test_a_form_on_another_website_cannot_dismiss(browser: FlaskClient) -> None:
     assert "How long did this take you?" in browser.get("/").text
 
 
+@pytest.mark.parametrize("answer_of_the_owner", ["there", "not-there"])
+def test_a_form_on_another_website_cannot_say_whether_a_reply_arrived(
+    answer_of_the_owner: str, browser: FlaskClient, platform: FakePlatform
+) -> None:
+    platform.loses_its_answer = True
+    browser.post(SEND, data=REPLY, headers={"Origin": "http://localhost"})
+
+    answer = browser.post(
+        f"/comments/sample-1/{answer_of_the_owner}", headers={"Origin": "https://other.example"}
+    )
+
+    assert answer.status_code == 403
+    assert "It is not there" in browser.get("/").text
+
+
 def test_a_request_that_does_not_say_where_it_comes_from_cannot_send(
     browser: FlaskClient, platform: FakePlatform
 ) -> None:

@@ -21,14 +21,22 @@ class FakePlatform:
         self.received: list[tuple[str, str]] = []
         self.answered_elsewhere: set[str] = set()
         self.refuses_because: str | None = None
+        self.loses_its_answer = False
+        self.shows_replies = True
+        self.is_unreachable = False
 
     def open_comments(self) -> Sequence[Comment]:
         return self._comments
 
     def has_answered(self, comment_id: str) -> bool:
-        return comment_id in self.answered_elsewhere or any(comment_id == sent for sent, _ in self.received)
+        if self.is_unreachable:
+            raise ConnectionError
+        replied = self.shows_replies and any(comment_id == sent for sent, _ in self.received)
+        return replied or comment_id in self.answered_elsewhere
 
     def reply(self, comment_id: str, reply: CheckedReply) -> None:
         if self.refuses_because is not None:
             raise NotAccepted(self.refuses_because)
         self.received.append((comment_id, reply.text))
+        if self.loses_its_answer:
+            raise TimeoutError

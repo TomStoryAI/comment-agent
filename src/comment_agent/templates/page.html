@@ -9,10 +9,38 @@
     </style>
   </head>
   <body>
-    <h1>Open comments</h1>
     {% if done == "sent" %}<p role="status">Reply sent.</p>{% endif %}
     {% if done == "dismissed" %}<p role="status">Comment dismissed.</p>{% endif %}
+    {% if done == "unclear" %}<p role="alert">The platform gave no clear answer. Your reply may have arrived.</p>{% endif %}
+    {% if done == "there" %}<p role="status">Noted: your reply is there.</p>{% endif %}
+    {% if done == "not-there" %}<p role="status">Noted: your reply is not there. The comment is no longer locked.</p>{% endif %}
     {% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
+    {% if locked %}<h1>Unclear replies</h1>{% endif %}
+    {% for item in locked %}
+      <article>
+        {% if item.comment %}
+          <h2>{{ item.comment.video_title }}</h2>
+          <p><b>{{ item.comment.author }}</b>: {{ item.comment.text }}</p>
+        {% else %}
+          <h2>Comment {{ item.comment_id }}</h2>
+        {% endif %}
+        {% if item.is_being_sent %}
+          <p>Your reply is being sent right now. Reload this page to see the result. If this stays, restart the program.</p>
+        {% else %}
+          <p>A reply was started, but nobody knows whether it arrived. The comment is locked, so that nobody is answered twice.</p>
+          {% if item.look_at %}
+            <p>The program looks by itself at {{ item.look_at.astimezone().strftime("%H:%M") }}. Reload this page after that, or look yourself.</p>
+          {% else %}
+            <p><b>The program looked and did not find it.</b> The platform may be holding it back. Please look yourself.</p>
+          {% endif %}
+          <form method="post" action="{{ url_for('there', comment_id=item.comment_id) }}">
+            <button>It is there</button>
+            <button formaction="{{ url_for('not_there', comment_id=item.comment_id) }}">It is not there, open the comment again</button>
+          </form>
+        {% endif %}
+      </article>
+    {% endfor %}
+    <h1>Open comments</h1>
     {% for item in waiting %}
       <article>
         <h2>{{ item.comment.video_title }}</h2>
@@ -24,7 +52,7 @@
         </form>
       </article>
     {% else %}
-      <p>Nothing is waiting for you.</p>
+      <p>{{ "No other comment is open." if locked else "Nothing is waiting for you." }}</p>
     {% endfor %}
   </body>
 </html>
