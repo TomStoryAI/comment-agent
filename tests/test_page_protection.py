@@ -4,6 +4,7 @@ import pytest
 from flask.testing import FlaskClient
 
 from comment_agent.desk import Desk
+from comment_agent.drafter import Draft, Kind
 from comment_agent.fake_drafter import FakeDrafter
 from comment_agent.fake_platform import FakePlatform
 from comment_agent.store import Store
@@ -21,7 +22,7 @@ def platform() -> FakePlatform:
 
 @pytest.fixture
 def browser(platform: FakePlatform, store: Store) -> FlaskClient:
-    return create_app(Desk(platform, FakeDrafter("Thank you!"), store)).test_client()
+    return create_app(Desk(platform, FakeDrafter(Draft(Kind.REPLY, "Thank you!")), "", store)).test_client()
 
 
 # A browser says in the "Origin" header which website a form was sent from. A website cannot change that.
@@ -108,7 +109,7 @@ def test_another_website_cannot_show_our_page_inside_its_own(browser: FlaskClien
 def test_html_in_a_comment_or_a_draft_is_shown_as_plain_text(store: Store) -> None:
     html = "</textarea><script>alert(1)</script>"
     comment = Comment(id="1", author=f"author {html}", text=f"text {html}", video_title=f"title {html}")
-    desk = Desk(FakePlatform([comment]), FakeDrafter(f"draft {html}"), store)
+    desk = Desk(FakePlatform([comment]), FakeDrafter(Draft(Kind.REPLY, f"draft {html}")), "", store)
 
     page = create_app(desk).test_client().get("/").text
 
