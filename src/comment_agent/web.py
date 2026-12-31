@@ -1,6 +1,6 @@
-"""The local page. It shows what the desk says and decides nothing itself."""
+"""The local page. It shows what the desk says and refuses requests from other websites."""
 
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, abort, redirect, render_template, request, url_for
 from werkzeug.wrappers import Response
 
 from comment_agent.desk import Desk
@@ -8,6 +8,21 @@ from comment_agent.desk import Desk
 
 def create_app(desk: Desk) -> Flask:
     app = Flask(__name__)
+    # Flask refuses every host name that is not in this list. Without it, the owner of a website could
+    # point its name at this computer, and the browser would treat our page as part of that website.
+    app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost"]
+
+    @app.before_request
+    def refuse_other_websites() -> None:
+        # The browser says in "Origin" which website a form was sent from.
+        if request.method != "GET" and request.origin != request.host_url.rstrip("/"):
+            abort(403, "This request did not come from our own page.")
+
+    @app.after_request
+    def forbid_embedding(response: Response) -> Response:
+        # Another website could otherwise lay our button invisibly under one of its own.
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+        return response
 
     @app.get("/")
     def show() -> str:
