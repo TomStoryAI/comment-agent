@@ -13,6 +13,8 @@ class Comment:
     author: str
     text: str
     video_title: str
+    # Where the owner can look at the comment on the platform. Empty if there is no such place.
+    link: str = ""
 
 
 class NotAccepted(Exception):
@@ -24,6 +26,9 @@ class NotAvailable(Exception):
 
 
 class Platform(Protocol):
+    @property
+    def channel_name(self) -> str: ...
+
     def open_comments(self) -> Sequence[Comment]: ...
 
     def has_answered(self, comment_id: str) -> bool:

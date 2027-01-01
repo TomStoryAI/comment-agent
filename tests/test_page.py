@@ -61,7 +61,7 @@ class Visit:
 
     def click_send(self, typed: str | None = None) -> None:
         """Sends the form on the page as it is, or with the text the owner typed instead."""
-        [address] = re.findall(r'action="([^"]+/send)"', self.page)
+        [address] = re.findall(r'action="([^"#]+/send)#', self.page)
         text = self.reply_box() if typed is None else typed
         self.post(address, {"text": text})
 
@@ -94,6 +94,10 @@ class Visit:
     def reply_box(self) -> str:
         [text] = self.reply_boxes()
         return text
+
+    def reply_box_under(self, comment: str) -> str:
+        [text] = re.findall(re.escape(comment) + r".*?<textarea[^>]*>(.*?)</textarea>", self.page, re.DOTALL)
+        return unescape(text)
 
     def reply_boxes(self) -> list[str]:
         return [
@@ -529,7 +533,7 @@ def test_a_draft_that_fails_does_not_affect_the_others_and_refresh_tries_again(s
     drafter.fails_on = {"Question 1?"}
     visit = Visit(store, platform=FakePlatform(comments(3)), drafter=drafter)
 
-    assert visit.reply_boxes() == ["Thank you!", "", "Thank you!"]
+    assert [visit.reply_box_under(f"Question {n}?") for n in range(3)] == ["Thank you!", "", "Thank you!"]
     assert visit.page.count("The draft failed.") == 1
 
     drafter.fails_on = set()
@@ -547,7 +551,7 @@ def test_drafts_that_keep_failing_do_not_block_the_ones_behind_them(store: Store
 
     visit.click_refresh()
 
-    assert visit.reply_boxes()[20] == "Thank you!"
+    assert visit.reply_box_under("Question 20?") == "Thank you!"
 
 
 def test_every_failed_draft_gets_another_try_before_one_gets_a_third(store: Store) -> None:
@@ -559,7 +563,7 @@ def test_every_failed_draft_gets_another_try_before_one_gets_a_third(store: Stor
     drafter.fails_on = {f"Question {n}?" for n in range(20)}
     visit.click_refresh()
 
-    assert visit.reply_boxes()[20:] == ["Thank you!"] * 5
+    assert [visit.reply_box_under(f"Question {n}?") for n in range(20, 25)] == ["Thank you!"] * 5
 
 
 def test_a_comment_the_platform_lists_twice_is_drafted_and_shown_once(store: Store) -> None:
@@ -584,10 +588,10 @@ def test_the_page_is_there_while_the_first_drafts_are_being_written(store: Store
     page = browser.get("/").text
     page_was_opened.set()
 
-    assert "Drafts are being written right now." in page
+    assert "Comments and drafts are being collected right now." in page
     assert "Nothing is waiting for you" not in page
     end = monotonic() + 5
-    while "Drafts are being written" in page and monotonic() < end:
+    while "are being collected" in page and monotonic() < end:
         page = browser.get("/").text
     assert "Glad it helped!" in page
 
@@ -755,14 +759,14 @@ def test_the_page_shows_the_cost_of_each_draft_and_the_total(store: Store) -> No
     visit = Visit(store, platform=FakePlatform(comments(2)), drafter=drafter)
 
     assert visit.page.count("Cost so far: $0.00009.") == 2
-    assert "All drafts so far cost $0.00018." in visit.page
+    assert "<dt>Cost of all drafts</dt><dd>$0.00018</dd>" in visit.page
 
 
 def test_the_total_still_counts_a_sent_comment_after_a_restart(store: Store) -> None:
     drafter = FakeDrafter(Draft(Kind.REPLY, "Thank you!"), cost=90_000)
     Visit(store, drafter=drafter).click_send()
 
-    assert "All drafts so far cost $0.00009." in Visit(store, drafter=drafter).page
+    assert "<dt>Cost of all drafts</dt><dd>$0.00009</dd>" in Visit(store, drafter=drafter).page
 
 
 def test_an_unusable_answer_counts_too_and_the_next_try_is_added(store: Store) -> None:
@@ -774,7 +778,7 @@ def test_an_unusable_answer_counts_too_and_the_next_try_is_added(store: Store) -
     visit.click_refresh()
 
     assert "Cost so far: $0.00018." in visit.page
-    assert "All drafts so far cost $0.00018." in visit.page
+    assert "<dt>Cost of all drafts</dt><dd>$0.00018</dd>" in visit.page
 
 
 def test_the_log_names_the_cost_but_no_text(store: Store, caplog: pytest.LogCaptureFixture) -> None:
@@ -829,3 +833,48 @@ def test_the_database_contains_no_names_no_comments_and_no_sent_texts(store: Sto
     for private in (b"Sample Viewer", b"How long", b"bookshelf"):
         assert private not in before_sending
         assert private not in after_sending
+
+
+def test_the_page_sorts_the_comments_by_what_the_owner_has_to_do(store: Store) -> None:
+    visit = Visit(
+        store, platform=FakePlatform(SAMPLE_COMMENTS), drafter=FakeDrafter(Draft(Kind.SKIP), SAMPLE_DRAFTS)
+    )
+
+    headings = re.findall(r"<h2>(.*?)</h2>", visit.page)
+
+    # The draft with a link is not usable, so it is for the owner too.
+    assert headings == ["Ready to send (1)", "For you to write (2)", "Better skipped (1)"]
+
+
+def test_the_page_names_the_channel_and_counts(unclear: Visit, store: Store) -> None:
+    def numbers(page: str) -> dict[str, str]:
+        return dict(re.findall(r"<dt>(.*?)</dt><dd>(.*?)</dd>", page))
+
+    assert "<h1>Sample channel</h1>" in unclear.page
+    assert numbers(unclear.page)["Locked comments"] == "1"
+    assert numbers(unclear.page)["Open comments"] == "0"
+
+    unclear.click_it_is_there()
+
+    assert numbers(unclear.page)["Locked comments"] == "0"
+    assert numbers(unclear.page)["Recently sent"] == "1"
+
+
+def test_only_a_comment_with_a_link_leads_to_the_platform(store: Store) -> None:
+    linked = Comment("c1", "Viewer", "Hi!", "Video", "https://platform.example/?v=1&lc=c1")
+
+    visit = Visit(store, platform=FakePlatform([linked, Comment("c2", "Viewer", "Hi!", "Video")]))
+
+    assert re.findall(r'<a href="(.*?)"', visit.page) == ["https://platform.example/?v=1&amp;lc=c1"]
+
+
+def test_a_refused_reply_is_explained_at_its_own_comment(store: Store) -> None:
+    visit = Visit(store, platform=FakePlatform(comments(3)))
+
+    visit.post("/comments/id-1/send", {"text": "www.example.com"})
+
+    [article] = re.findall(r'<article id="comment-id-1">.*?</article>', visit.page, re.DOTALL)
+    assert "Not sent: no links." in article
+    assert visit.page.count("Not sent") == 1
+    # The browser goes there after the click.
+    assert '/comments/id-1/send#comment-id-1"' in article

@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from threading import Lock
 
 from comment_agent.drafter import Draft, Drafter, Kind
@@ -38,11 +39,21 @@ CANNOT_BE_REACHED = 'The platform cannot be reached. "Refresh" tries again.'
 NOT_WAITING = "this reply is not waiting for your answer"
 
 
+class Group(StrEnum):
+    """What the owner has to do with a comment, in the order of the page."""
+
+    READY = "Ready to send"
+    FOR_OWNER = "For you to write"
+    NO_DRAFT = "Still without a draft"
+    SKIP = "Better skipped"
+
+
 @dataclass(frozen=True)
 class Waiting:
     """A comment that waits for the owner."""
 
     comment: Comment
+    group: Group
     # Empty if there is no reply to suggest. The note then says why.
     suggestion: str = ""
     note: str = ""
@@ -116,6 +127,13 @@ class Desk:
     def is_refreshing(self) -> bool:
         """Also true before the first round, because nothing has been collected then."""
         return self._rounds == 0 or self._refreshing.locked()
+
+    def channel_name(self) -> str:
+        return self._platform.channel_name
+
+    def sent_count(self) -> int:
+        """Replies the program still remembers. It forgets them after about 30 days."""
+        return sum(entry.state == State.SENT for entry in self._store.entries().values())
 
     def total_cost(self) -> str:
         return _dollars(sum(self._store.costs().values()))
@@ -264,19 +282,19 @@ class Desk:
 
     def _with_draft(self, comment: Comment, draft: Draft | None) -> Waiting:
         if draft is None and self._drafter is None:
-            return Waiting(comment)
+            return Waiting(comment, Group.FOR_OWNER)
         if draft is None:
             if self._failures[comment.id]:
-                return Waiting(comment, note='The draft failed. "Refresh" tries again.')
-            return Waiting(comment, note="No draft yet.", is_left_for_the_next_round=True)
+                return Waiting(comment, Group.NO_DRAFT, note='The draft failed. "Refresh" tries again.')
+            return Waiting(comment, Group.NO_DRAFT, note="No draft yet.", is_left_for_the_next_round=True)
         if draft.kind == Kind.REPLY:
             try:
-                return Waiting(comment, suggestion=CheckedReply(draft.text).text)
+                return Waiting(comment, Group.READY, suggestion=CheckedReply(draft.text).text)
             except Refused as problem:
-                return Waiting(
-                    comment, note=f"The draft broke a rule: {problem}. Please write your own reply."
-                )
-        return Waiting(comment, note=NOTES[draft.kind])
+                note = f"The draft broke a rule: {problem}. Please write your own reply."
+                return Waiting(comment, Group.FOR_OWNER, note=note)
+        group = Group.SKIP if draft.kind == Kind.SKIP else Group.FOR_OWNER
+        return Waiting(comment, group, note=NOTES[draft.kind])
 
     def _why_closed(self, comment_id: str) -> str | None:
         if entry := self._store.entries().get(comment_id):

@@ -14,6 +14,8 @@ SAMPLE_COMMENT = Comment(
 
 
 class FakePlatform:
+    channel_name = "Sample channel"
+
     def __init__(self, comments: Sequence[Comment] = (SAMPLE_COMMENT,)) -> None:
         self.comments = comments
         self.received: list[tuple[str, str]] = []

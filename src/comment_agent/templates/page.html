@@ -2,13 +2,52 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <title>comment-agent</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ channel_name }} – comment-agent</title>
     <style>
-      body { font: 1rem/1.5 system-ui; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
-      textarea { box-sizing: border-box; width: 100%; font: inherit; }
+      :root {
+        color-scheme: light dark;
+        --back: light-dark(#f4f5f2, #171a19); --card: light-dark(#fff, #212524); --line: light-dark(#d9ddd6, #3a403e);
+        --text: light-dark(#1d2321, #e8ebe7); --quiet: light-dark(#5d6763, #a3ada8);
+        --main: light-dark(#17614c, #7fd3b5); --on-main: light-dark(#fff, #10261f);
+        --warn: light-dark(#8a4b00, #f0b969); --warn-back: light-dark(#fff3df, #372a14);
+      }
+      * { box-sizing: border-box; }
+      body { font: 1rem/1.5 system-ui; max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; background: var(--back); color: var(--text); }
+      header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+      h1 { font-size: 1.5rem; line-height: 1.2; margin: 0; }
+      h2 { font-size: 1.1rem; margin: 2rem 0 .75rem; }
+      h3 { font-size: .875rem; font-weight: 500; color: var(--quiet); margin: 0; }
+      dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; margin: 1.25rem 0; }
+      dl div, article { background: var(--card); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem; }
+      dl div { display: flex; flex-direction: column-reverse; padding: .6rem 1rem; }
+      dt, small { color: var(--quiet); font-size: .875rem; }
+      dd { margin: 0; font-size: 1.4rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+      article { margin-bottom: .75rem; overflow-wrap: anywhere; }
+      article.locked { border-color: var(--warn); }
+      article p { margin: .5rem 0; }
+      blockquote { margin: .5rem 0; white-space: pre-line; }
+      textarea { width: 100%; font: inherit; color: inherit; background: var(--back); border: 1px solid var(--line); border-radius: .4rem; padding: .5rem; }
+      button { font: inherit; padding: .4rem .9rem; border: 1px solid var(--line); border-radius: .4rem; background: transparent; color: inherit; cursor: pointer; }
+      button.main { background: var(--main); border-color: var(--main); color: var(--on-main); font-weight: 600; }
+      :is(button, textarea, a):focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+      a { color: var(--main); }
+      .buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+      [role=status], [role=alert] { padding: .6rem 1rem; border-radius: .4rem; border: 1px solid var(--line); background: var(--card); }
+      [role=alert] { border-color: var(--warn); background: var(--warn-back); }
     </style>
   </head>
   <body>
+    <header>
+      <h1>{{ channel_name }}</h1>
+      <form method="post" action="{{ url_for('refresh') }}"><button>Refresh</button></form>
+    </header>
+    <dl>
+      <div><dt>Open comments</dt><dd>{{ waiting | length }}</dd></div>
+      <div><dt>Locked comments</dt><dd>{{ locked | length }}</dd></div>
+      <div><dt>Recently sent</dt><dd>{{ sent_count }}</dd></div>
+      <div><dt>Cost of all drafts</dt><dd>{{ total_cost }}</dd></div>
+    </dl>
     {% if done == "sent" %}<p role="status">Reply sent.</p>{% endif %}
     {% if done == "dismissed" %}<p role="status">Comment dismissed.</p>{% endif %}
     {% if done == "unclear" %}<p role="alert">The platform gave no clear answer. Your reply may have arrived.</p>{% endif %}
@@ -16,16 +55,23 @@
     {% if done == "not-there" %}<p role="status">Noted: your reply is not there. The comment is no longer locked.</p>{% endif %}
     {% if done == "refreshed" and not could_not_collect %}<p role="status">Refreshed.</p>{% endif %}
     {% if could_not_collect %}<p role="alert">The comments could not be collected, so this list may be out of date. {{ could_not_collect }}</p>{% endif %}
-    {% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
-    {% if locked %}<h1>Unclear replies</h1>{% endif %}
+    {% set is_shown_below = refused_id in waiting | map(attribute="comment.id") | list %}
+    {% if problem and not is_shown_below %}<p role="alert">{{ problem }}</p>{% endif %}
+    {% set left = waiting | selectattr("is_left_for_the_next_round") | list | length %}
+    {% if is_refreshing %}
+      <p role="status">Comments and drafts are being collected right now. Reload this page to see them.</p>
+    {% elif left %}
+      <p role="status">{{ left }} {{ "comment has" if left == 1 else "comments have" }} no draft yet. "Refresh" writes the next ones.</p>
+    {% endif %}
+    {% macro words(comment) %}
+      <h3>{{ comment.video_title }}</h3>
+      <blockquote><b>{{ comment.author }}</b>: {{ comment.text }}</blockquote>
+      {% if comment.link %}<small><a href="{{ comment.link }}" target="_blank" rel="noreferrer">Look at it on the platform</a></small>{% endif %}
+    {% endmacro %}
+    {% if locked %}<h2>Locked comments ({{ locked | length }})</h2>{% endif %}
     {% for item in locked %}
-      <article>
-        {% if item.comment %}
-          <h2>{{ item.comment.video_title }}</h2>
-          <p><b>{{ item.comment.author }}</b>: {{ item.comment.text }}</p>
-        {% else %}
-          <h2>Comment {{ item.comment_id }}</h2>
-        {% endif %}
+      <article class="locked">
+        {% if item.comment %}{{ words(item.comment) }}{% else %}<h3>Comment {{ item.comment_id }}</h3>{% endif %}
         {% if item.is_being_sent %}
           <p>Your reply is being sent right now. Reload this page to see the result. If this stays, restart the program.</p>
         {% else %}
@@ -35,38 +81,33 @@
           {% else %}
             <p><b>The program looked and did not find it.</b> The platform may be holding it back. Please look yourself.</p>
           {% endif %}
-          <form method="post" action="{{ url_for('there', comment_id=item.comment_id) }}">
+          <form class="buttons" method="post" action="{{ url_for('there', comment_id=item.comment_id) }}">
             <button>It is there</button>
             <button formaction="{{ url_for('not_there', comment_id=item.comment_id) }}">It is not there, open the comment again</button>
           </form>
         {% endif %}
       </article>
     {% endfor %}
-    <h1>Open comments</h1>
-    <form method="post" action="{{ url_for('refresh') }}"><button>Refresh</button></form>
-    <p>All drafts so far cost {{ total_cost }}.</p>
-    {% set left = waiting | selectattr("is_left_for_the_next_round") | list | length %}
-    {% if is_refreshing %}
-      <p>Drafts are being written right now. Reload this page to see them.</p>
-    {% elif left %}
-      <p>{{ left }} {{ "comment has" if left == 1 else "comments have" }} no draft yet. "Refresh" writes the next ones.</p>
-    {% endif %}
-    {% for item in waiting %}
-      <article>
-        <h2>{{ item.comment.video_title }}</h2>
-        <p><b>{{ item.comment.author }}</b>: {{ item.comment.text }}</p>
-        {% if item.note %}<p><i>{{ item.note }}</i></p>{% endif %}
-        {% if item.cost %}<p><small>Cost so far: {{ item.cost }}.</small></p>{% endif %}
-        <form method="post" action="{{ url_for('send', comment_id=item.comment.id) }}">
-          <textarea name="text" rows="3" aria-label="Your reply">{{ typed if item.comment.id == refused_id else item.suggestion }}</textarea>
-          <button>Send this reply</button>
-          <button formaction="{{ url_for('dismiss', comment_id=item.comment.id) }}">Dismiss without a reply</button>
-        </form>
-      </article>
-    {% else %}
-      {% if not could_not_collect and not is_refreshing %}
-        <p>{{ "No other comment is open." if locked else "Nothing is waiting for you." }}</p>
-      {% endif %}
+    {% for group, items in groups.items() if items %}
+      <h2>{{ group }} ({{ items | length }})</h2>
+      {% for item in items %}
+        <article id="comment-{{ item.comment.id }}">
+          {{ words(item.comment) }}
+          {% if item.comment.id == refused_id %}<p role="alert" id="problem">{{ problem }}</p>{% endif %}
+          {% if item.note %}<p><i>{{ item.note }}</i></p>{% endif %}
+          <form method="post" action="{{ url_for('send', comment_id=item.comment.id, _anchor='comment-' + item.comment.id) }}">
+            <textarea name="text" rows="3" aria-label="Your reply to {{ item.comment.author }}" aria-describedby="rules-{{ item.comment.id }}{{ ' problem' if item.comment.id == refused_id }}">{{ typed if item.comment.id == refused_id else item.suggestion }}</textarea>
+            <small id="rules-{{ item.comment.id }}">One line, at most 200 characters, no links.{% if item.cost %} Cost so far: {{ item.cost }}.{% endif %}</small>
+            <div class="buttons">
+              <button class="main">Send this reply</button>
+              <button formaction="{{ url_for('dismiss', comment_id=item.comment.id) }}">Dismiss without a reply</button>
+            </div>
+          </form>
+        </article>
+      {% endfor %}
     {% endfor %}
+    {% if not waiting and not could_not_collect and not is_refreshing %}
+      <p>{{ "No other comment is open." if locked else "Nothing is waiting for you." }}</p>
+    {% endif %}
   </body>
 </html>

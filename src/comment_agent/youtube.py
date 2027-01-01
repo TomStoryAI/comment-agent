@@ -4,6 +4,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from http import HTTPStatus
 from itertools import batched
 from typing import Literal
+from urllib.parse import urlencode
 
 from google.auth.exceptions import GoogleAuthError, RefreshError
 from pydantic import BaseModel, ConfigDict
@@ -123,6 +124,7 @@ class YouTube:
                 " Delete private/youtube-token.json to choose another one."
             )
         self.channel_id = channels[0].id
+        self.channel_name = channels[0].snippet.title
 
     def open_comments(self) -> Sequence[Comment]:
         threads = [
@@ -144,6 +146,7 @@ class YouTube:
                 author=thread.top_level_comment.snippet.author_display_name,
                 text=thread.top_level_comment.snippet.text_display,
                 video_title=titles.get(thread.video_id, "Unknown video"),
+                link=_link(thread.video_id, thread.top_level_comment.id) if thread.video_id else "",
             )
             for thread in threads
         ]
@@ -231,6 +234,11 @@ class YouTube:
             raise NotAvailable(f"YouTube refused ({reasons}). See docs/youtube-setup.md.")
         response.raise_for_status()
         return response
+
+
+def _link(video_id: str, comment_id: str) -> str:
+    # With "lc", YouTube shows this comment first.
+    return "https://www.youtube.com/watch?" + urlencode({"v": video_id, "lc": comment_id})
 
 
 def _login_has_ended() -> NotAvailable:

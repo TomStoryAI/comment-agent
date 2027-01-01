@@ -95,6 +95,9 @@ ordinary code.
 
 ### The page
 
+- It names the channel, counts what is open, locked and recently sent, and shows the total cost.
+- It sorts the open comments by what I have to do: ready to send, for me to write, still without a draft, better skipped.
+- Each comment links to its place on YouTube, so that I can look myself.
 - It is reachable only from this computer.
 - Another website open in my browser cannot make the page send something.
 - Text from strangers and from the model is always shown as text, never run as code.
