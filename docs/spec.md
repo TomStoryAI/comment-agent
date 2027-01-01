@@ -70,7 +70,8 @@ ordinary code.
 
 - There is exactly one way to send, and the check sits inside it. The platform accepts only a checked reply, not plain text.
 - Order of a send: check the text, look on the platform whether the channel has already answered, record "sending", post, record "sent".
-- If the platform clearly says no, the comment is open again and shows the reason.
+- If the platform clearly says no, the comment is open again and shows the reason. For YouTube, only the reasons on a fixed list count as a
+  clear no.
 - After a timeout, a lost connection or a crash, the reply is unclear and its comment is locked. The program never sends it again by itself.
 - 20 minutes later the program asks the platform's API whether the channel has answered the comment. The wait gives a new reply time to show
   up. This runs in the background while the program runs. After a restart, a look that is overdue happens at once.

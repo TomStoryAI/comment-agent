@@ -1,16 +1,17 @@
 """The real YouTube part against an invented YouTube in the documented shape. Nothing leaves this computer."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, override
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from google.auth.exceptions import RefreshError
-from requests import PreparedRequest, Response, Session
+from requests import ConnectionError, PreparedRequest, ReadTimeout, Response, Session
 from requests.adapters import BaseAdapter
 
-from comment_agent.desk import Desk
+from comment_agent.desk import Desk, MayHaveArrived
 from comment_agent.store import Store
 from comment_agent.video_platform import Comment, NotAvailable
 from comment_agent.web import create_app
@@ -40,6 +41,10 @@ class InventedYouTube(BaseAdapter):
         self.replies_in_a_thread = 5
         self.requests: list[PreparedRequest] = []
         self.fails_with: Exception | tuple[int, str] | None = None
+        self.posted: list[tuple[str, str]] = []
+        # Only for sending, while reading still works.
+        self.refuses_with: Exception | tuple[int, str] | None = None
+        self.posts_anyway = False
 
     def add(self, top: dict[str, Any], *replies: dict[str, Any], video: str = "video-1") -> None:
         top["snippet"]["videoId"] = video
@@ -65,6 +70,8 @@ class InventedYouTube(BaseAdapter):
         assert address.netloc == "youtube.googleapis.com"
         asked = {name: values[0] for name, values in parse_qs(address.query).items()}
         match request.method, address.path.removeprefix("/youtube/v3/"):
+            case "POST", "comments":
+                return self._receive(request, asked)
             case "GET", "channels":
                 assert asked["mine"] == "true"
                 return answer(request, {"items": self.channels} if self.channels else {})
@@ -85,6 +92,20 @@ class InventedYouTube(BaseAdapter):
             case other:
                 raise AssertionError(other)
 
+    def _receive(self, request: PreparedRequest, asked: dict[str, str]) -> Response:
+        assert asked == {"part": "snippet"}
+        sent = json.loads(request.body or "")["snippet"]
+        assert sent.keys() == {"parentId", "textOriginal"}
+        if isinstance(self.refuses_with, tuple):
+            status, reason = self.refuses_with
+            return answer(request, {"error": {"code": status, "errors": [{"reason": reason}]}}, status)
+        if self.refuses_with is None or self.posts_anyway:
+            self.posted.append((sent["parentId"], sent["textOriginal"]))
+            self.replies[sent["parentId"]].append(comment("new", author=ME, text=sent["textOriginal"]))
+        if self.refuses_with is not None:
+            raise self.refuses_with
+        return answer(request, comment("new", author=ME, text=sent["textOriginal"]))
+
     def _page(self, items: list[dict[str, Any]], asked: dict[str, str]) -> dict[str, Any]:
         # Without "plainText", YouTube delivers HTML.
         assert asked["textFormat"] == "plainText"
@@ -102,6 +123,9 @@ def answer(request: PreparedRequest, content: dict[str, Any], status: int = 200)
     response = Response()
     response.status_code = status
     response.url = request.url or ""
+    if status == 307:
+        # Asks the browser to send the same again.
+        response.headers["Location"] = response.url
     response._content = json.dumps(content).encode()  # pyright: ignore[reportPrivateUsage]
     return response
 
@@ -250,15 +274,116 @@ def test_the_page_says_what_is_wrong_and_what_to_do(
     assert message in page
 
 
-def test_sending_is_not_possible_yet(server: InventedYouTube, youtube: YouTube, store: Store) -> None:
-    server.add(comment("c1"))
-    desk = Desk(youtube, None, "", store)
-    desk.refresh()
+class Clock:
+    now = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
 
-    assert desk.send("c1", "Thank you!") == "sending to YouTube is not possible yet"
-    assert {request.method for request in server.requests} == {"GET"}
-    # Nothing was sent, so the comment is open again.
-    assert [item.comment.id for item in desk.waiting()] == ["c1"]
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def desk(server: InventedYouTube, youtube: YouTube, store: Store, clock: Clock) -> Desk:
+    """The whole way to send, with one open comment."""
+    server.add(comment("c1"))
+    desk = Desk(youtube, None, "", store, clock)
+    desk.refresh()
+    return desk
+
+
+def open_ids(desk: Desk) -> list[str]:
+    return [item.comment.id for item in desk.waiting()]
+
+
+def test_one_send_posts_one_reply_under_the_comment(server: InventedYouTube, desk: Desk) -> None:
+    assert desk.send("c1", "Thank you! 🪚") is None
+    assert desk.send("c1", "Thank you! 🪚") == "this comment already has your reply"
+
+    assert server.posted == [("c1", "Thank you! 🪚")]
+
+
+def test_right_before_posting_the_program_looks_for_an_answer(server: InventedYouTube, desk: Desk) -> None:
+    server.replies["c1"].append(comment("c1.mine", author=ME))
+
+    assert desk.send("c1", "Thank you!") == "the channel has already answered this comment"
+
+    assert server.posted == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ((400, "operationNotSupported"), "YouTube does not allow a reply to this comment"),
+        ((403, "forbidden"), "YouTube does not allow this account to reply here"),
+        ((403, "quotaExceeded"), "Google's daily limit for this program is used up"),
+        ((404, "parentCommentNotFound"), "this comment is no longer on YouTube"),
+        ((401, "authError"), "the login for YouTube did not work"),
+        (RefreshError("invalid_grant"), "the login for YouTube did not work"),
+    ],
+)
+def test_a_clear_no_gives_the_reason_and_opens_the_comment_again(
+    server: InventedYouTube, desk: Desk, failure: Exception | tuple[int, str], reason: str
+) -> None:
+    server.refuses_with = failure
+
+    assert desk.send("c1", "Thank you!") == reason
+
+    assert open_ids(desk) == ["c1"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ReadTimeout(),
+        ConnectionError(),
+        (503, "backendError"),
+        (500, "internalError"),
+        (400, "processingFailure"),
+        (400, "aReasonNobodyKnowsYet"),
+        (307, "redirect"),
+        (200, "notAComment"),
+    ],
+)
+def test_without_a_clear_answer_the_comment_is_locked_and_nothing_is_sent_twice(
+    server: InventedYouTube, desk: Desk, failure: Exception | tuple[int, str]
+) -> None:
+    server.refuses_with = failure
+
+    with pytest.raises(MayHaveArrived):
+        desk.send("c1", "Thank you!")
+
+    assert open_ids(desk) == []
+    assert [request.method for request in server.requests].count("POST") == 1
+
+
+@pytest.mark.parametrize("arrived", [True, False])
+def test_the_look_after_20_minutes_finds_out_whether_the_reply_arrived(
+    server: InventedYouTube, desk: Desk, clock: Clock, arrived: bool
+) -> None:
+    server.refuses_with = ReadTimeout()
+    server.posts_anyway = arrived
+    with pytest.raises(MayHaveArrived):
+        desk.send("c1", "Thank you!")
+
+    clock.now += timedelta(minutes=20)
+    desk.do_what_is_due()
+
+    # Not found means: still locked, and the owner has to look.
+    assert [(item.comment_id, item.look_at) for item in desk.locked()] == ([] if arrived else [("c1", None)])
+    assert [request.method for request in server.requests].count("POST") == 1
+
+
+def test_an_ended_login_is_named_when_the_owner_clicks_send(server: InventedYouTube, desk: Desk) -> None:
+    server.fails_with = RefreshError("invalid_grant")
+
+    problem = desk.send("c1", "Thank you!")
+
+    assert problem == "The login for YouTube has ended. Restart the program to sign in again"
+    assert server.posted == []
 
 
 def test_without_a_model_the_owner_writes_the_replies(

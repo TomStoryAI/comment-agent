@@ -5,7 +5,7 @@ from http import HTTPStatus
 from itertools import batched
 from typing import Literal
 
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import GoogleAuthError, RefreshError
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 from requests import Response, Session
@@ -17,6 +17,19 @@ API = "https://youtube.googleapis.com/youtube/v3/"
 SECONDS_TO_WAIT = 30
 MOST_PER_PAGE = 100
 MOST_VIDEOS_PER_REQUEST = 50
+
+# YouTube's reasons for a clear no: nothing was posted. Everything else may have been posted after all, also
+# "processingFailure", which YouTube itself calls a possible passing problem.
+# From https://developers.google.com/youtube/v3/docs/errors on 2027-01-01.
+CLEAR_NO = {
+    "commentTextRequired": "YouTube says the reply is empty",
+    "commentTextTooLong": "YouTube says the reply is too long",
+    "operationNotSupported": "YouTube does not allow a reply to this comment",
+    "parentCommentNotFound": "this comment is no longer on YouTube",
+    "forbidden": "YouTube does not allow this account to reply here",
+    "quotaExceeded": "Google's daily limit for this program is used up",
+    "rateLimitExceeded": "YouTube wants us to wait a little",
+}
 
 type Resource = Literal["channels", "commentThreads", "comments", "videos"]
 
@@ -46,6 +59,10 @@ class _Comment(_Part):
     def is_from(self, channel_id: str) -> bool:
         author = self.snippet.author_channel_id
         return author is not None and author.value == channel_id
+
+
+class _Posted(_Part):
+    id: str
 
 
 class _Replies(_Part):
@@ -149,7 +166,26 @@ class YouTube:
         return any(reply.is_from(self.channel_id) for reply in replies)
 
     def reply(self, comment_id: str, reply: CheckedReply) -> None:
-        raise NotAccepted("sending to YouTube is not possible yet")
+        # Posted once. Only if YouTube refuses the login does the package renew it and ask again.
+        try:
+            response = self._session.post(
+                API + "comments",
+                params={"part": "snippet"},
+                json={"snippet": {"parentId": comment_id, "textOriginal": reply.text}},
+                timeout=SECONDS_TO_WAIT,
+                # Following one could post a second time.
+                allow_redirects=False,
+            )
+        except GoogleAuthError as problem:
+            # The login comes first, so the reply was not sent.
+            raise NotAccepted("the login for YouTube did not work") from problem
+        if response.status_code == HTTPStatus.UNAUTHORIZED:
+            raise NotAccepted("the login for YouTube did not work")
+        if clear_no := _reasons(response) & CLEAR_NO.keys():
+            raise NotAccepted(", ".join(CLEAR_NO[reason] for reason in sorted(clear_no)))
+        response.raise_for_status()
+        # Only the finished comment proves that it was posted. Anything else raises an error here.
+        _Posted.model_validate_json(response.content)
 
     def _is_open(self, thread: _Thread) -> bool:
         comment, delivered = thread.snippet.top_level_comment, thread.replies.comments

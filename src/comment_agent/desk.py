@@ -146,8 +146,12 @@ class Desk:
             return str(problem)
         if closed := self._why_closed(comment_id):
             return closed
-        answered = self._has_answered(comment_id)
-        if answered is None:
+        try:
+            answered = self._platform.has_answered(comment_id)
+        except NotAvailable as problem:
+            return str(problem).rstrip(".")
+        except Exception as problem:
+            log.warning("A look on the platform failed: %s", type(problem).__name__)
             return "the platform cannot be reached, please try again later"
         if answered:
             self._store.add(comment_id, Entry(State.ANSWERED_ELSEWHERE))
