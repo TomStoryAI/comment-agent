@@ -12,7 +12,7 @@ from time import monotonic, sleep
 
 import pytest
 
-from comment_agent.__main__ import choose_drafter, read_persona, start_background_work
+from comment_agent.__main__ import be_the_only_copy, choose_drafter, read_persona, start_background_work
 from comment_agent.desk import Desk
 from comment_agent.drafter import Draft, Kind, Result
 from comment_agent.fake_drafter import FakeDrafter
@@ -787,7 +787,20 @@ def test_the_log_names_the_cost_but_no_text(store: Store, caplog: pytest.LogCapt
 
 
 def test_without_being_asked_the_program_uses_the_fake_model() -> None:
-    assert isinstance(choose_drafter(use_claude=False), FakeDrafter)
+    assert isinstance(choose_drafter(use_claude=False, use_youtube=False), FakeDrafter)
+
+
+def test_real_comments_without_a_model_get_no_prepared_answers() -> None:
+    assert choose_drafter(use_claude=False, use_youtube=True) is None
+
+
+def test_a_second_copy_refuses_to_start_until_the_first_has_ended(tmp_path: Path) -> None:
+    first = be_the_only_copy(tmp_path)
+    with pytest.raises(SystemExit, match="already running"):
+        be_the_only_copy(tmp_path)
+
+    first.close()
+    be_the_only_copy(tmp_path).close()
 
 
 def test_the_real_model_without_a_login_ends_with_a_clear_message(
@@ -800,7 +813,7 @@ def test_the_real_model_without_a_login_ends_with_a_clear_message(
         monkeypatch.setenv(name, str(tmp_path))
 
     with pytest.raises(SystemExit, match="ant auth login"):
-        choose_drafter(use_claude=True)
+        choose_drafter(use_claude=True, use_youtube=False)
 
 
 def test_the_database_contains_no_names_no_comments_and_no_sent_texts(store: Store, tmp_path: Path) -> None:

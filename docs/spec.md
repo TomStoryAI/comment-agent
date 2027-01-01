@@ -43,6 +43,9 @@ ordinary code.
 ### Collecting and drafting
 
 - One running copy serves one channel and one persona. A second copy refuses to start.
+- The comments come from YouTube only when I start the program with `--youtube`. I sign in on Google's page in the browser. Whoever signs in
+  decides which channel it is.
+- Without `--claude`, real comments get no draft, and I write the replies myself. The prepared answers fit only the sample comments.
 - The program collects comments when it starts and when I press "Refresh". There is no timer for new comments.
   The page is there from the first moment and says when drafts are still being written.
 - Each open comment without a draft then gets one, at most 20 per round. The page says how many are left.
@@ -80,7 +83,7 @@ ordinary code.
 
 ### Data
 
-- One SQLite file on this computer: comment IDs, states, times, costs and unsent drafts.
+- One SQLite file per channel on this computer: comment IDs, states, times, costs and unsent drafts.
 - No names and no comment texts are stored. They live in memory while the program runs.
 - A draft is deleted when its comment is sent, dismissed or answered elsewhere, or when the draft is 30 days old.
 - The database, my persona and all logins are ignored by git from the first commit. The repository contains an example persona.
@@ -142,8 +145,8 @@ No test posts to a real platform or calls a real model.
 
 ## Not known yet
 
-To be answered before the YouTube ticket starts:
+To be tried when I sign in to YouTube for the first time:
 
-- Which channel comes first, and whether Google's "Personal" app type works with it if it is a brand account.
+- Whether Google's "Personal" app type works with it if it is a brand account.
 - YouTube limits how long some of its data may be stored to 30 days unless it is refreshed. Does that cover the comment IDs of replies we have
   sent? If so, we delete them after 30 days and rely on looking at the platform before each send.

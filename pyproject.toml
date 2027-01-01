@@ -7,7 +7,11 @@ requires-python = ">=3.14"
 dependencies = [
     "anthropic>=2.25.0",
     "flask>=3.1.3",
+    "google-auth>=2.63.7",
+    "google-auth-oauthlib>=1.6.0",
+    "oauthlib>=4.0.1",
     "pydantic>=2.14.4",
+    "requests>=2.34.2",
 ]
 
 [build-system]
@@ -34,6 +38,7 @@ dev = [
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
+    "types-requests>=2.33.0.20261030",
 ]
 
 # The architecture rules from docs/spec.md. Run them with: uv run lint-imports
@@ -50,7 +55,7 @@ exhaustive = true
 layers = [
     "__main__",
     "sample",
-    "web | fake_platform | fake_drafter | haiku_drafter",
+    "web | fake_platform | fake_drafter | haiku_drafter | youtube | youtube_login",
     "desk",
     "store",
     "video_platform | drafter",
@@ -71,3 +76,9 @@ name = "Only the real drafter and the start know Anthropic"
 type = "protected"
 protected_modules = ["anthropic"]
 allowed_importers = ["comment_agent.haiku_drafter", "comment_agent.__main__"]
+
+[[tool.importlinter.contracts]]
+name = "Only the YouTube parts know Google"
+type = "protected"
+protected_modules = ["google", "google_auth_oauthlib", "oauthlib", "requests"]
+allowed_importers = ["comment_agent.youtube", "comment_agent.youtube_login"]

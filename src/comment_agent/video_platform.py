@@ -19,6 +19,10 @@ class NotAccepted(Exception):
     """The platform clearly said no, so nothing was posted. The message says why."""
 
 
+class NotAvailable(Exception):
+    """The platform cannot be used right now. The message tells the owner why, and what to do."""
+
+
 class Platform(Protocol):
     def open_comments(self) -> Sequence[Comment]: ...
 

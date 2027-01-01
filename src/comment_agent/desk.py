@@ -10,7 +10,7 @@ from threading import Lock
 from comment_agent.drafter import Draft, Drafter, Kind
 from comment_agent.reply_check import CheckedReply, Refused
 from comment_agent.store import Entry, State, Store
-from comment_agent.video_platform import Comment, NotAccepted, Platform
+from comment_agent.video_platform import Comment, NotAccepted, NotAvailable, Platform
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +31,7 @@ NOTES = {
     Kind.SKIP: "The model suggests to skip this one.",
     Kind.FOR_OWNER: "The model says: this one is for you.",
 }
+CANNOT_BE_REACHED = 'The platform cannot be reached. "Refresh" tries again.'
 NOT_WAITING = "this reply is not waiting for your answer"
 
 
@@ -74,7 +75,8 @@ class Desk:
     def __init__(
         self,
         platform: Platform,
-        drafter: Drafter,
+        # None if the owner writes all replies without a model.
+        drafter: Drafter | None,
         persona: str,
         store: Store,
         clock: Callable[[], datetime] = _now,
@@ -92,7 +94,8 @@ class Desk:
         self._failures = Counter[str]()
         self._refreshing = Lock()
         self._rounds = 0
-        self.could_not_collect = False
+        # Why the last round has no new comments, in words for the owner.
+        self.could_not_collect: str | None = None
 
     def refresh(self) -> None:
         """Collects the open comments and writes the missing drafts. Never sends anything."""
@@ -217,14 +220,16 @@ class Desk:
             listed = {comment.id: comment for comment in self._platform.open_comments()}
         except Exception as problem:
             log.warning("Collecting the comments failed: %s", type(problem).__name__)
-            self.could_not_collect = True
+            self.could_not_collect = str(problem) if isinstance(problem, NotAvailable) else CANNOT_BE_REACHED
             return
         # The platform no longer lists an unclear comment if the reply has arrived. The page still needs it.
         locked = {item.comment_id: item.comment for item in self.locked() if item.comment}
         self._collected = locked | listed
-        self.could_not_collect = False
+        self.could_not_collect = None
 
     def _write_drafts(self) -> None:
+        if self._drafter is None:
+            return
         done = self._store.drafts().keys() | self._store.entries().keys()
         missing = [comment for comment in self._collected.values() if comment.id not in done]
         # The ones that failed most often come last, so that they cannot block the others.
@@ -248,6 +253,8 @@ class Desk:
             self._store.keep_draft(comment.id, result.draft, self._clock())
 
     def _with_draft(self, comment: Comment, draft: Draft | None) -> Waiting:
+        if draft is None and self._drafter is None:
+            return Waiting(comment)
         if draft is None:
             if self._failures[comment.id]:
                 return Waiting(comment, note='The draft failed. "Refresh" tries again.')
