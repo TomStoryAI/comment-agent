@@ -4,6 +4,7 @@ Never the names or texts of commenters.
 """
 
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
@@ -38,7 +39,15 @@ TABLES = """
     CREATE TABLE IF NOT EXISTS costs (
         id TEXT PRIMARY KEY, cost INTEGER NOT NULL
     ) STRICT;
+    -- When the platform last delivered a comment.
+    CREATE TABLE IF NOT EXISTS seen (
+        id TEXT PRIMARY KEY, at TEXT NOT NULL
+    ) STRICT;
 """
+
+
+# In place of a comment ID, for the cost of all comments the program has forgotten.
+FORGOTTEN = ""
 
 
 class Store:
@@ -99,7 +108,7 @@ class Store:
         self._write("DELETE FROM drafts WHERE created_at <= ?", time.isoformat())
 
     def costs(self) -> dict[str, int]:
-        """What each comment has cost so far, also after its draft is gone."""
+        """What each comment has cost so far. All forgotten comments share one entry."""
         with closing(sqlite3.connect(self._file)) as database:
             return dict(database.execute("SELECT id, cost FROM costs"))
 
@@ -109,6 +118,32 @@ class Store:
             comment_id,
             cost,
         )
+
+    def note_seen(self, comment_ids: Iterable[str], now: datetime) -> None:
+        with closing(sqlite3.connect(self._file)) as database, database:
+            database.executemany(
+                "INSERT OR REPLACE INTO seen VALUES (?, ?)", [(each, now.isoformat()) for each in comment_ids]
+            )
+
+    def forget_unseen_since(self, time: datetime) -> None:
+        """Forgets the comments the platform has not delivered since then. Only the sum of the costs stays."""
+        with closing(sqlite3.connect(self._file)) as database, database:
+            database.execute("PRAGMA secure_delete = ON")
+            # Nobody else can write until we are done. Otherwise a click in between could lose its entry.
+            database.execute("BEGIN IMMEDIATE")
+            # A locked comment is kept. Forgetting it would open it again.
+            rows = database.execute(
+                "SELECT id FROM seen WHERE at <= ?"
+                " AND id NOT IN (SELECT id FROM comments WHERE state IN (?, ?))",
+                (time.isoformat(), State.SENDING, State.UNCLEAR),
+            ).fetchall()
+            database.executemany(
+                "INSERT INTO costs SELECT ?, cost FROM costs WHERE id = ?"
+                " ON CONFLICT (id) DO UPDATE SET cost = cost + excluded.cost",
+                [(FORGOTTEN, comment_id) for (comment_id,) in rows],
+            )
+            for table in ("comments", "drafts", "costs", "seen"):
+                database.executemany(f"DELETE FROM {table} WHERE id = ?", rows)
 
     def _write(self, sql: str, *values: str | int | None) -> bool:
         """Returns whether exactly one row was added, changed or removed."""

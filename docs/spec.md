@@ -87,6 +87,9 @@ ordinary code.
 - One SQLite file per channel on this computer: comment IDs, states, times, costs and unsent drafts.
 - No names and no comment texts are stored. They live in memory while the program runs.
 - A draft is deleted when its comment is sent, dismissed or answered elsewhere, or when the draft is 30 days old.
+- What the program knows about a comment is deleted once the platform has not delivered it for 30 days, as YouTube's rules ask. Only the sum
+  of the costs stays. This happens when comments are collected. Before each send, the program looks on the platform anyway.
+  A locked comment is the exception: it stays until it is settled, so that nobody is answered twice.
 - The database, my persona and all logins are ignored by git from the first commit. The repository contains an example persona.
 - Logs contain states, times and costs. Never names, texts or tokens.
 
@@ -149,5 +152,4 @@ No test posts to a real platform or calls a real model.
 To be tried when I sign in to YouTube for the first time:
 
 - Whether Google's "Personal" app type works with it if it is a brand account.
-- YouTube limits how long some of its data may be stored to 30 days unless it is refreshed. Does that cover the comment IDs of replies we have
-  sent? If so, we delete them after 30 days and rely on looking at the platform before each send.
+- YouTube's rules do not mention comment IDs. We treat them like all other data: 30 days at most, unless YouTube delivers them again.
