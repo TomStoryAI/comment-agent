@@ -15,7 +15,7 @@
     {% if done == "there" %}<p role="status">Noted: your reply is there.</p>{% endif %}
     {% if done == "not-there" %}<p role="status">Noted: your reply is not there. The comment is no longer locked.</p>{% endif %}
     {% if done == "refreshed" and not could_not_collect %}<p role="status">Refreshed.</p>{% endif %}
-    {% if could_not_collect %}<p role="alert">The comments could not be collected, so this list may be out of date. "Refresh" tries again.</p>{% endif %}
+    {% if could_not_collect %}<p role="alert">The comments could not be collected, so this list may be out of date. {{ could_not_collect }}</p>{% endif %}
     {% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
     {% if locked %}<h1>Unclear replies</h1>{% endif %}
     {% for item in locked %}
