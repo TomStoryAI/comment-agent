@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 WAIT_BEFORE_LOOKING = timedelta(minutes=20)
 DRAFTS_PER_ROUND = 20
 KEEP_DRAFTS_FOR = timedelta(days=30)
+# YouTube's rule: after 30 days, its data has to be deleted or asked for again.
+# https://developers.google.com/youtube/terms/developer-policies (III.E.4)
+KEEP_UNSEEN_FOR = timedelta(days=30)
 
 WHY_CLOSED = {
     State.SENDING: "your reply is being sent right now",
@@ -229,6 +232,9 @@ class Desk:
         # The platform no longer lists an unclear comment if the reply has arrived. The page still needs it.
         locked = {item.comment_id: item.comment for item in self.locked() if item.comment}
         self._collected = locked | listed
+        self._store.note_seen(listed, self._clock())
+        # Only after collecting. Otherwise a dismissed comment that still exists would come back.
+        self._store.forget_unseen_since(self._clock() - KEEP_UNSEEN_FOR)
         self.could_not_collect = None
 
     def _write_drafts(self) -> None:
