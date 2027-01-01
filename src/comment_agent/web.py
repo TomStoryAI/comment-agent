@@ -3,7 +3,7 @@
 from flask import Flask, abort, redirect, render_template, request, url_for
 from werkzeug.wrappers import Response
 
-from comment_agent.desk import Desk, MayHaveArrived
+from comment_agent.desk import Desk, Group, MayHaveArrived
 
 
 def create_app(desk: Desk) -> Flask:
@@ -25,11 +25,16 @@ def create_app(desk: Desk) -> Flask:
         return response
 
     def page(**details: str | None) -> str:
+        # Asked first: a draft that gets ready in between is then shown, and not missing without a word.
+        is_refreshing = desk.is_refreshing()
+        waiting = desk.waiting()
         return render_template(
             "page.html",
-            # Asked first: a draft that gets ready in between is then shown, and not missing without a word.
-            is_refreshing=desk.is_refreshing(),
-            waiting=desk.waiting(),
+            is_refreshing=is_refreshing,
+            waiting=waiting,
+            groups={group: [item for item in waiting if item.group == group] for group in Group},
+            channel_name=desk.channel_name(),
+            sent_count=desk.sent_count(),
             locked=desk.locked(),
             could_not_collect=desk.could_not_collect,
             total_cost=desk.total_cost(),

@@ -157,7 +157,13 @@ def test_an_open_comment_comes_with_its_author_and_video_title(
     server.add(comment("c1", text="How long did this take you? <3"))
 
     assert youtube.open_comments() == [
-        Comment("c1", "@invented-viewer", "How long did this take you? <3", "Building a bookshelf in one day")
+        Comment(
+            "c1",
+            "@invented-viewer",
+            "How long did this take you? <3",
+            "Building a bookshelf in one day",
+            "https://www.youtube.com/watch?v=video-1&lc=c1",
+        )
     ]
 
 
@@ -396,7 +402,9 @@ def test_without_a_model_the_owner_writes_the_replies(
     page = create_app(desk).test_client().get("/").text
 
     assert "Nice!" in page
-    assert "draft" not in page.split("<h1>Open comments</h1>")[1].replace("All drafts so far", "")
+    assert "For you to write (1)" in page
+    assert "no draft yet" not in page
+    assert "Invented Channel" in page
 
 
 def test_no_text_or_name_reaches_the_database(
