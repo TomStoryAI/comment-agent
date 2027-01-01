@@ -3,7 +3,7 @@
 import logging
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 
@@ -42,6 +42,7 @@ class Waiting:
     # Empty if there is no reply to suggest. The note then says why.
     suggestion: str = ""
     note: str = ""
+    cost: str = ""
     is_left_for_the_next_round: bool = False
 
 
@@ -59,6 +60,10 @@ class Locked:
 
 class MayHaveArrived(Exception):
     """The reply was started, but the platform gave no clear answer. The comment is locked now."""
+
+
+def _dollars(cost: int) -> str:
+    return f"${cost / 1_000_000_000:.5f}"
 
 
 def _now() -> datetime:
@@ -106,10 +111,16 @@ class Desk:
         """Also true before the first round, because nothing has been collected then."""
         return self._rounds == 0 or self._refreshing.locked()
 
+    def total_cost(self) -> str:
+        return _dollars(sum(self._store.costs().values()))
+
     def waiting(self) -> list[Waiting]:
-        entries, drafts = self._store.entries(), self._store.drafts()
+        entries, drafts, costs = self._store.entries(), self._store.drafts(), self._store.costs()
         return [
-            self._with_draft(comment, drafts.get(comment.id))
+            replace(
+                self._with_draft(comment, drafts.get(comment.id)),
+                cost=_dollars(costs[comment.id]) if comment.id in costs else "",
+            )
             for comment in self._collected.values()
             if comment.id not in entries
         ]
@@ -219,14 +230,22 @@ class Desk:
         # The ones that failed most often come last, so that they cannot block the others.
         missing.sort(key=lambda comment: self._failures[comment.id])
         for comment in missing[:DRAFTS_PER_ROUND]:
+            if comment.id in self._store.entries():
+                continue  # Finished while this round was running.
             try:
-                draft = self._drafter.draft(self._persona, comment.video_title, comment.text)
+                result = self._drafter.draft(self._persona, comment.video_title, comment.text)
             except Exception as problem:
                 log.warning("A draft failed: %s", type(problem).__name__)
                 self._failures[comment.id] += 1
                 continue
             # An error here ends the round: no money for drafts that cannot be kept.
-            self._store.keep_draft(comment.id, draft, self._clock())
+            self._store.add_cost(comment.id, result.cost)
+            if result.draft is None:
+                log.warning("The model gave no usable answer, for %s", _dollars(result.cost))
+                self._failures[comment.id] += 1
+                continue
+            log.info("The model answered with %r, for %s", str(result.draft.kind), _dollars(result.cost))
+            self._store.keep_draft(comment.id, result.draft, self._clock())
 
     def _with_draft(self, comment: Comment, draft: Draft | None) -> Waiting:
         if draft is None:

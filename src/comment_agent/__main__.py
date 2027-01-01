@@ -57,6 +57,7 @@ def something_uses_our_port() -> bool:
 
 def main() -> None:
     logging.basicConfig(format="%(asctime)s %(message)s")
+    logging.getLogger("comment_agent").setLevel(logging.INFO)
     # A second copy would take a reply that the first one is sending for the leftover of a crash.
     if something_uses_our_port():
         sys.exit(f"Port {PORT} is in use. Is comment-agent already running?")

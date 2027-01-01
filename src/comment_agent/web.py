@@ -32,6 +32,7 @@ def create_app(desk: Desk) -> Flask:
             waiting=desk.waiting(),
             locked=desk.locked(),
             could_not_collect=desk.could_not_collect,
+            total_cost=desk.total_cost(),
             **details,
         )
 

@@ -1,4 +1,4 @@
-"""Remembers on disk what happened to each comment, and the drafts that are not sent yet.
+"""Remembers on disk what happened to each comment, its draft until it is sent, and what it cost.
 
 Never the names or texts of commenters.
 """
@@ -34,6 +34,9 @@ TABLES = """
     ) STRICT;
     CREATE TABLE IF NOT EXISTS drafts (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS costs (
+        id TEXT PRIMARY KEY, cost INTEGER NOT NULL
     ) STRICT;
 """
 
@@ -95,7 +98,19 @@ class Store:
     def delete_drafts_until(self, time: datetime) -> None:
         self._write("DELETE FROM drafts WHERE created_at <= ?", time.isoformat())
 
-    def _write(self, sql: str, *values: str | None) -> bool:
+    def costs(self) -> dict[str, int]:
+        """What each comment has cost so far, also after its draft is gone."""
+        with closing(sqlite3.connect(self._file)) as database:
+            return dict(database.execute("SELECT id, cost FROM costs"))
+
+    def add_cost(self, comment_id: str, cost: int) -> None:
+        self._write(
+            "INSERT INTO costs VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET cost = cost + excluded.cost",
+            comment_id,
+            cost,
+        )
+
+    def _write(self, sql: str, *values: str | int | None) -> bool:
         """Returns whether exactly one row was added, changed or removed."""
         # "closing" closes the connection, the second "database" saves all changes together or none.
         with closing(sqlite3.connect(self._file)) as database, database:
