@@ -29,5 +29,5 @@ The login is kept in `private/youtube-token.json`. To remove it, delete the file
 ## Limits
 
 - Google allows 10,000 points per day. Reading a page of up to 100 comments costs one point, and a comment with more than a few replies
-  one more.
+  one more. Sending a reply costs 50.
 - The comments of unlisted videos are included. Comments YouTube holds back for review and comments on posts are not.
